@@ -67,7 +67,9 @@
 # 6. WorkManager, Media3 ExoPlayer, Coil & Biometric
 -keep class androidx.work.** { *; }
 -keep class com.example.data.worker.** { *; }
+-keep class com.example.data.media.** { *; }
 -keep class androidx.media3.** { *; }
+-keepclassmembers class androidx.media3.** { *; }
 -keep class coil.** { *; }
 -keep class androidx.biometric.** { *; }
 -dontwarn androidx.media3.**

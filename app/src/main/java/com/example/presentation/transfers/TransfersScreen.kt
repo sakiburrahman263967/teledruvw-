@@ -102,29 +102,56 @@ fun TransfersScreen(
                 ) {
                     Spacer(modifier = Modifier.height(10.dp))
 
+                    val hasActiveDownloads = allTransfers.any {
+                        it.type == TransferType.DOWNLOAD &&
+                            (it.state == TransferState.RUNNING || it.state == TransferState.QUEUED)
+                    }
+                    val hasPausedDownloads = allTransfers.any {
+                        it.type == TransferType.DOWNLOAD && it.state == TransferState.PAUSED
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Transfers",
                                 style = MaterialTheme.typography.headlineMedium
                             )
                             Text(
-                                text = "${allTransfers.count { it.state == TransferState.RUNNING }} running • ${allTransfers.count { it.state == TransferState.QUEUED }} queued",
+                                text = "${allTransfers.count { it.state == TransferState.RUNNING }} running • ${allTransfers.count { it.state == TransferState.QUEUED }} queued • ${allTransfers.count { it.state == TransferState.PAUSED }} paused",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        if (selectedTab == TransferTab.COMPLETED && transfers.isNotEmpty()) {
-                            NeumorphicIconButton(
-                                icon = Icons.Filled.ClearAll,
-                                contentDescription = "Clear completed history",
-                                onClick = viewModel::clearCompleted,
-                                modifier = Modifier.testTag("clear_completed_transfers_button")
-                            )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (selectedTab != TransferTab.COMPLETED && hasActiveDownloads) {
+                                NeumorphicIconButton(
+                                    icon = Icons.Filled.Pause,
+                                    contentDescription = "Pause all downloads",
+                                    onClick = viewModel::pauseAll,
+                                    modifier = Modifier.testTag("pause_all_downloads_button")
+                                )
+                            }
+                            if (selectedTab != TransferTab.COMPLETED && hasPausedDownloads) {
+                                NeumorphicIconButton(
+                                    icon = Icons.Filled.PlayArrow,
+                                    contentDescription = "Resume all downloads",
+                                    onClick = viewModel::resumeAll,
+                                    tint = neu.waterPrimary,
+                                    modifier = Modifier.testTag("resume_all_downloads_button")
+                                )
+                            }
+                            if (selectedTab == TransferTab.COMPLETED && transfers.isNotEmpty()) {
+                                NeumorphicIconButton(
+                                    icon = Icons.Filled.ClearAll,
+                                    contentDescription = "Clear completed history",
+                                    onClick = viewModel::clearCompleted,
+                                    modifier = Modifier.testTag("clear_completed_transfers_button")
+                                )
+                            }
                         }
                     }
 

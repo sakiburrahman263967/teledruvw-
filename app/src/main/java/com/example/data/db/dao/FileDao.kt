@@ -21,6 +21,9 @@ interface FileDao {
     @Query("SELECT * FROM files WHERE name LIKE '%' || :query || '%' ORDER BY date DESC LIMIT 200")
     fun searchGlobal(query: String): Flow<List<FileEntity>>
 
+    @Query("SELECT * FROM files WHERE accountId = :accountId")
+    fun observeByAccount(accountId: Long): Flow<List<FileEntity>>
+
     @Query("SELECT * FROM files WHERE accountId = :accountId AND chatId = :chatId ORDER BY date DESC, messageId DESC")
     suspend fun getAllInFolder(accountId: Long, chatId: Long): List<FileEntity>
 
@@ -41,6 +44,9 @@ interface FileDao {
 
     @Query("UPDATE files SET isStarred = :starred WHERE id = :id")
     suspend fun setStarred(id: Long, starred: Boolean)
+
+    @Query("UPDATE files SET isStarred = :starred WHERE accountId = :accountId AND chatId = :chatId AND messageId = :messageId")
+    suspend fun setStarredByMessage(accountId: Long, chatId: Long, messageId: Long, starred: Boolean)
 
     @Query("UPDATE files SET localPath = :localPath, state = :state WHERE accountId = :accountId AND fileId = :fileId")
     suspend fun updateFileDownloadState(accountId: Long, fileId: Int, localPath: String?, state: String)

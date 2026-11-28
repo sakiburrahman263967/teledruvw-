@@ -129,11 +129,12 @@ fun FolderActionsSheet(
 fun ActionRowCard(
     icon: ImageVector,
     label: String,
+    modifier: Modifier = Modifier,
     tint: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit
 ) {
     NeumorphicCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         onClick = onClick,
         contentPadding = PaddingValues(14.dp)
     ) {

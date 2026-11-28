@@ -62,10 +62,68 @@ class ExampleUnitTest {
 
     @Test
     fun appPreferences_validatesTelegramApiCredentials() {
+        assertEquals(
+            FileCategory.DOCUMENTS,
+            CloudFile.categorizeMimeAndName("application/octet-stream", "bundle.apks")
+        )
+        assertEquals(
+            FileCategory.DOCUMENTS,
+            CloudFile.categorizeMimeAndName("application/octet-stream", "bundle.apkm")
+        )
+        assertEquals(
+            FileCategory.VIDEOS,
+            CloudFile.categorizeMimeAndName("video/x-msvideo", "clip.avi")
+        )
+        assertEquals(
+            FileCategory.ARCHIVES,
+            CloudFile.categorizeMimeAndName("application/zip", "backup.zip")
+        )
         assertFalse(AppPreferences(telegramApiId = 0, telegramApiHash = "0123456789abcdef").hasValidTelegramCredentials)
         assertFalse(AppPreferences(telegramApiId = 12345, telegramApiHash = "").hasValidTelegramCredentials)
         assertFalse(AppPreferences(telegramApiId = 12345, telegramApiHash = "short").hasValidTelegramCredentials)
         assertFalse(AppPreferences(telegramApiId = 12345, telegramApiHash = "YOUR_TELEGRAM_API_HASH").hasValidTelegramCredentials)
         assertTrue(AppPreferences(telegramApiId = 12345678, telegramApiHash = "0123456789abcdef0123456789abcdef").hasValidTelegramCredentials)
+    }
+
+    @Test
+    fun downloadTaskEntity_preservesPausedResumePercentage() {
+        val paused = com.example.data.db.entity.DownloadTaskEntity(
+            id = 42L,
+            accountId = 1L,
+            chatId = -100L,
+            messageId = 999L,
+            fileId = 555,
+            fileName = "movie.mkv",
+            mime = "video/x-matroska",
+            downloadedOffset = 500L,
+            totalSize = 1000L,
+            state = com.example.data.db.entity.DownloadTaskState.PAUSED
+        )
+        val item = paused.toTransferItem()
+        assertEquals(-42L, item.id)
+        assertEquals(com.example.domain.model.TransferState.PAUSED, item.state)
+        assertEquals(0.5f, item.progress, 0.001f)
+        assertEquals(500L, item.bytesDone)
+        assertEquals(1000L, item.bytesTotal)
+    }
+
+    @Test
+    fun favoriteEntity_mapsPerAccountDomainFile() {
+        val fav = com.example.data.db.entity.FavoriteEntity(
+            accountId = 2L,
+            chatId = -200L,
+            messageId = 77L,
+            fileId = 88,
+            name = "installer.apk",
+            mime = "application/vnd.android.package-archive",
+            category = FileCategory.DOCUMENTS.name,
+            size = 2048L,
+            date = 123456L
+        )
+        val domain = fav.toDomain(folderName = "Tools")
+        assertTrue(domain.isStarred)
+        assertEquals(2L, domain.accountId)
+        assertEquals(FileCategory.DOCUMENTS, domain.category)
+        assertEquals("Tools", domain.folderName)
     }
 }

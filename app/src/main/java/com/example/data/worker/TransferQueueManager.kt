@@ -8,7 +8,9 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import com.example.data.db.dao.DownloadTaskDao
 import com.example.data.db.dao.TransferDao
+import com.example.data.db.entity.DownloadTaskState
 import com.example.data.prefs.UserPreferencesDataStore
 import com.example.domain.model.TransferState
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -21,40 +23,46 @@ import javax.inject.Singleton
 class TransferQueueManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val transferDao: TransferDao,
+    private val downloadTaskDao: DownloadTaskDao,
     private val prefs: UserPreferencesDataStore
 ) {
     private val workManager: WorkManager by lazy { WorkManager.getInstance(context) }
 
     suspend fun scheduleQueueProcessing() {
         val currentPrefs = prefs.preferences.first()
-        val queued = transferDao.getQueued()
-        if (queued.isEmpty()) return
 
-        var runningDownloads = transferDao.countRunningByType("DOWN")
+        // Process download_tasks queue up to maxConcurrentDownloads (1..5)
+        val queuedDownloads = downloadTaskDao.getQueued()
+        var runningDownloads = downloadTaskDao.countDownloading()
+        for (dl in queuedDownloads) {
+            if (runningDownloads >= currentPrefs.maxConcurrentDownloads) break
+            runningDownloads++
+            enqueueWorker(
+                transferId = -dl.id,
+                wifiOnly = currentPrefs.wifiOnlyDownloads
+            )
+        }
+
+        // Process upload transfers queue up to maxConcurrentUploads
+        val queuedUploads = transferDao.getQueued()
         var runningUploads = transferDao.countRunningByType("UP")
-
-        for (item in queued) {
-            if (item.type == "DOWN" && runningDownloads < currentPrefs.maxConcurrentDownloads) {
-                runningDownloads++
-                enqueueWorker(item.id, wifiOnly = currentPrefs.wifiOnlyDownloads)
-            } else if (item.type == "UP" && runningUploads < currentPrefs.maxConcurrentUploads) {
+        for (item in queuedUploads) {
+            if (item.type == "UP" && runningUploads < currentPrefs.maxConcurrentUploads) {
                 runningUploads++
-                enqueueWorker(item.id, wifiOnly = false)
+                enqueueWorker(transferId = item.id, wifiOnly = false)
             }
         }
     }
 
     suspend fun refreshConstraintsForQueuedDownloads() {
         val currentPrefs = prefs.preferences.first()
-        val queued = transferDao.getQueued()
-        for (item in queued) {
-            if (item.type == "DOWN") {
-                enqueueWorker(
-                    transferId = item.id,
-                    wifiOnly = currentPrefs.wifiOnlyDownloads,
-                    replaceExisting = true
-                )
-            }
+        val queuedDownloads = downloadTaskDao.getQueued()
+        for (dl in queuedDownloads) {
+            enqueueWorker(
+                transferId = -dl.id,
+                wifiOnly = currentPrefs.wifiOnlyDownloads,
+                replaceExisting = true
+            )
         }
     }
 
@@ -91,7 +99,11 @@ class TransferQueueManager @Inject constructor(
     }
 
     suspend fun markRunning(transferId: Long) {
-        transferDao.updateState(transferId, TransferState.RUNNING.name)
+        if (transferId < 0L) {
+            downloadTaskDao.updateStateOnly(-transferId, DownloadTaskState.DOWNLOADING)
+        } else {
+            transferDao.updateState(transferId, TransferState.RUNNING.name)
+        }
     }
 
     companion object {

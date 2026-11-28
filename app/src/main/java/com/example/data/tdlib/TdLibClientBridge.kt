@@ -94,13 +94,14 @@ class TdLibClientBridge @Inject constructor() {
     fun buildSetTdlibParameters(
         databaseDirectory: String,
         filesDirectory: String,
+        databaseEncryptionKey: ByteArray,
         apiId: Int,
         apiHash: String
     ): TdApi.SetTdlibParameters = TdApi.SetTdlibParameters(
         false, // useTestDc
         databaseDirectory,
         filesDirectory,
-        ByteArray(0), // databaseEncryptionKey
+        databaseEncryptionKey,
         true, // useFileDatabase
         true, // useChatInfoDatabase
         true, // useMessageDatabase
@@ -174,16 +175,29 @@ class TdLibClientBridge @Inject constructor() {
     fun buildDeleteMessages(chatId: Long, messageIds: LongArray): TdApi.DeleteMessages =
         TdApi.DeleteMessages(chatId, messageIds, true)
 
-    fun buildDownloadFile(fileId: Int, priority: Int = 16): TdApi.DownloadFile =
-        TdApi.DownloadFile(fileId, priority, 0L, 0L, false)
+    fun buildDownloadFile(
+        fileId: Int,
+        priority: Int = 16,
+        offset: Long = 0L,
+        limit: Long = 0L
+    ): TdApi.DownloadFile =
+        TdApi.DownloadFile(fileId, priority, offset.coerceAtLeast(0L), limit.coerceAtLeast(0L), false)
 
     fun buildGetFile(fileId: Int): TdApi.GetFile = TdApi.GetFile(fileId)
+
+    fun buildGetFileDownloadedPrefixSize(
+        fileId: Int,
+        offset: Long
+    ): TdApi.GetFileDownloadedPrefixSize =
+        TdApi.GetFileDownloadedPrefixSize(fileId, offset.coerceAtLeast(0L))
 
     fun buildCancelDownloadFile(fileId: Int): TdApi.CancelDownloadFile =
         TdApi.CancelDownloadFile(fileId, false)
 
     fun buildCancelUploadFile(fileId: Int): TdApi.CancelPreliminaryUploadFile =
         TdApi.CancelPreliminaryUploadFile(fileId)
+
+    fun buildLogOut(): TdApi.LogOut = TdApi.LogOut()
 
     fun buildFinishFileGeneration(generationId: Long, errorMessage: String? = null): TdApi.FinishFileGeneration {
         val error = if (errorMessage != null) TdApi.Error(500, errorMessage) else null
@@ -276,6 +290,8 @@ class TdLibClientBridge @Inject constructor() {
             expectedSize = file.expectedSize,
             localPath = local?.path?.takeIf { it.isNotBlank() },
             downloadedSize = local?.downloadedSize ?: 0L,
+            downloadOffset = local?.downloadOffset ?: 0L,
+            downloadedPrefixSize = local?.downloadedPrefixSize ?: 0L,
             isDownloadingActive = local?.isDownloadingActive ?: false,
             isDownloadingCompleted = local?.isDownloadingCompleted ?: false,
             uploadedSize = remote?.uploadedSize ?: 0L,

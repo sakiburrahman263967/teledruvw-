@@ -74,19 +74,29 @@ class FolderDetailViewModel @Inject constructor(
                 transfers.filter {
                     it.accountId == accId &&
                         it.chatId == chatId &&
-                        (it.state == TransferState.RUNNING || it.state == TransferState.QUEUED)
+                        (it.state == TransferState.RUNNING ||
+                            it.state == TransferState.QUEUED ||
+                            it.state == TransferState.PAUSED)
                 }.associateBy { if (it.fileId != 0) it.fileId else it.messageId.toInt() }
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
-    val apkFiles: StateFlow<List<CloudFile>> = combine(
+    val categoryCounts: StateFlow<Map<FileCategory, Int>> = combine(
         fileRepository.observeFilesInFolder(accountId, chatId),
         _searchQuery
     ) { allFiles, query ->
-        allFiles.filter { file ->
-            file.isApk && (query.isBlank() || file.name.contains(query.trim(), ignoreCase = true))
-        }.sortedByDescending { it.date }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        val matchingQuery = allFiles.filter { file ->
+            query.isBlank() || file.name.contains(query.trim(), ignoreCase = true)
+        }
+        buildMap {
+            put(FileCategory.ALL, matchingQuery.size)
+            for (cat in FILTER_CATEGORIES) {
+                if (cat != FileCategory.ALL) {
+                    put(cat, matchingQuery.count { it.category == cat })
+                }
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     val files: StateFlow<List<CloudFile>> = combine(
         fileRepository.observeFilesInFolder(accountId, chatId),
@@ -175,6 +185,18 @@ class FolderDetailViewModel @Inject constructor(
         }
     }
 
+    fun pauseTransfer(transferId: Long) {
+        viewModelScope.launch {
+            transferRepository.pauseTransfer(transferId)
+        }
+    }
+
+    fun resumeTransfer(transferId: Long) {
+        viewModelScope.launch {
+            transferRepository.resumeTransfer(transferId)
+        }
+    }
+
     fun downloadAll() {
         viewModelScope.launch {
             transferRepository.enqueueDownloadAll(accountId, chatId)
@@ -186,6 +208,17 @@ class FolderDetailViewModel @Inject constructor(
         viewModelScope.launch {
             fileRepository.toggleStar(file)
         }
+    }
+
+    companion object {
+        val FILTER_CATEGORIES = listOf(
+            FileCategory.ALL,
+            FileCategory.IMAGES,
+            FileCategory.VIDEOS,
+            FileCategory.AUDIO,
+            FileCategory.DOCUMENTS,
+            FileCategory.ARCHIVES
+        )
     }
 
     fun deleteFile(file: CloudFile) {

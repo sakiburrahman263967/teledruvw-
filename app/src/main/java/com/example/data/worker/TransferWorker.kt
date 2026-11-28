@@ -8,8 +8,10 @@ import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
+import com.example.data.db.dao.DownloadTaskDao
 import com.example.data.db.dao.FileDao
 import com.example.data.db.dao.TransferDao
+import com.example.data.db.entity.DownloadTaskState
 import com.example.data.prefs.UserPreferencesDataStore
 import com.example.data.tdlib.TdLibManager
 import com.example.domain.model.FileTransferState
@@ -31,6 +33,7 @@ class TransferWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted params: WorkerParameters,
     private val transferDao: TransferDao,
+    private val downloadTaskDao: DownloadTaskDao,
     private val fileDao: FileDao,
     private val tdLibManager: TdLibManager,
     private val queueManager: TransferQueueManager,
@@ -40,29 +43,235 @@ class TransferWorker @AssistedInject constructor(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val transferId = inputData.getLong(KEY_TRANSFER_ID, -1L)
-        if (transferId <= 0L) return Result.failure()
+        val transferId = inputData.getLong(KEY_TRANSFER_ID, 0L)
+        if (transferId == 0L) return Result.failure()
 
+        return if (transferId < 0L) {
+            handleDownloadWork(-transferId, transferId)
+        } else {
+            handleUploadWork(transferId)
+        }
+    }
+
+    private suspend fun handleDownloadWork(dlId: Long, workerTransferId: Long): Result {
+        val task = downloadTaskDao.getById(dlId) ?: return Result.success()
+        if (task.state == DownloadTaskState.PAUSED || task.state == DownloadTaskState.DONE) {
+            return Result.success()
+        }
+
+        val currentPrefs = prefs.preferences.first()
+        if (!networkMonitor.isOnlineNow() ||
+            (currentPrefs.wifiOnlyDownloads && !networkMonitor.isOnWifiOrUnmetered())
+        ) {
+            val prefix = if (task.fileId > 0) {
+                tdLibManager.getDownloadedPrefixSize(task.accountId, task.fileId, 0L)
+            } else {
+                0L
+            }
+            val savedOffset = maxOf(task.downloadedOffset, prefix)
+            downloadTaskDao.updatePausedOrState(
+                id = dlId,
+                state = DownloadTaskState.PAUSED,
+                downloadedOffset = savedOffset,
+                error = if (currentPrefs.wifiOnlyDownloads) "Waiting for Wi-Fi" else "Waiting for network",
+                retryOnNetwork = true
+            )
+            return Result.retry()
+        }
+
+        val initialPercent = if (task.totalSize > 0L) {
+            ((task.downloadedOffset * 100L) / task.totalSize).toInt().coerceIn(0, 100)
+        } else {
+            0
+        }
+        setForegroundSafe(
+            createForegroundInfo(
+                notificationId = workerTransferId.toInt(),
+                fileName = task.fileName,
+                isUpload = false,
+                percent = initialPercent
+            )
+        )
+        queueManager.markRunning(workerTransferId)
+
+        return try {
+            val completed = executeDownload(dlId, workerTransferId)
+            queueManager.scheduleQueueProcessing()
+            if (completed) Result.success() else Result.retry()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            val latest = downloadTaskDao.getById(dlId)
+            if (latest?.state == DownloadTaskState.PAUSED) {
+                return Result.success()
+            }
+            val prefix = if (task.fileId > 0) {
+                tdLibManager.getDownloadedPrefixSize(task.accountId, task.fileId, 0L)
+            } else {
+                0L
+            }
+            val savedOffset = maxOf(latest?.downloadedOffset ?: task.downloadedOffset, prefix)
+            if (!networkMonitor.isOnlineNow()) {
+                downloadTaskDao.updatePausedOrState(
+                    id = dlId,
+                    state = DownloadTaskState.PAUSED,
+                    downloadedOffset = savedOffset,
+                    error = "Paused — waiting for network",
+                    retryOnNetwork = true
+                )
+                return Result.retry()
+            }
+            if (runAttemptCount < 4) {
+                downloadTaskDao.updateProgress(
+                    id = dlId,
+                    state = DownloadTaskState.QUEUED,
+                    downloadedOffset = savedOffset,
+                    totalSize = latest?.totalSize ?: task.totalSize,
+                    speed = 0L,
+                    localPath = latest?.localPath,
+                    error = "Retrying: ${t.message}",
+                    retryOnNetwork = false
+                )
+                Result.retry()
+            } else {
+                downloadTaskDao.updateProgress(
+                    id = dlId,
+                    state = DownloadTaskState.FAILED,
+                    downloadedOffset = savedOffset,
+                    totalSize = latest?.totalSize ?: task.totalSize,
+                    speed = 0L,
+                    localPath = latest?.localPath,
+                    error = t.message ?: "Download failed",
+                    retryOnNetwork = false
+                )
+                notificationHelper.notifyTransferFailed(workerTransferId.toInt(), task.fileName, t.message)
+                queueManager.scheduleQueueProcessing()
+                Result.failure()
+            }
+        }
+    }
+
+    /**
+     * @return true if finished/paused cleanly (do not retry via WorkManager), false if interrupted by network drop (retry).
+     */
+    private suspend fun executeDownload(dlId: Long, workerTransferId: Long): Boolean {
+        val task = downloadTaskDao.getById(dlId) ?: return true
+        tdLibManager.startSessionForAccount(task.accountId)
+
+        val currentPrefix = tdLibManager.getDownloadedPrefixSize(task.accountId, task.fileId, 0L)
+        val resumeOffset = maxOf(task.downloadedOffset, currentPrefix).coerceAtLeast(0L)
+
+        // Persist reconciled offset immediately so UI displays exact resumed percentage right away
+        downloadTaskDao.updateProgress(
+            id = dlId,
+            state = DownloadTaskState.DOWNLOADING,
+            downloadedOffset = resumeOffset,
+            totalSize = task.totalSize,
+            speed = 0L,
+            localPath = task.localPath,
+            error = null,
+            retryOnNetwork = false
+        )
+
+        val initialFile = tdLibManager.startDownloadFile(
+            accountId = task.accountId,
+            fileId = task.fileId,
+            offset = resumeOffset,
+            priority = 32
+        )
+        if (initialFile.isDownloadingCompleted && !initialFile.localPath.isNullOrBlank()) {
+            notificationHelper.notifyTransferComplete(workerTransferId.toInt(), task.fileName, isUpload = false)
+            return true
+        }
+
+        while (true) {
+            val current = downloadTaskDao.getById(dlId) ?: return true
+            if (current.state == DownloadTaskState.DONE) {
+                notificationHelper.notifyTransferComplete(workerTransferId.toInt(), current.fileName, isUpload = false)
+                return true
+            }
+            if (current.state == DownloadTaskState.PAUSED || current.state == DownloadTaskState.FAILED) {
+                tdLibManager.cancelDownloadFile(current.accountId, current.fileId)
+                return true
+            }
+
+            val currentPrefs = prefs.preferences.first()
+            if (!networkMonitor.isOnlineNow() ||
+                (currentPrefs.wifiOnlyDownloads && !networkMonitor.isOnWifiOrUnmetered())
+            ) {
+                val prefix = tdLibManager.getDownloadedPrefixSize(current.accountId, current.fileId, 0L)
+                tdLibManager.cancelDownloadFile(current.accountId, current.fileId)
+                downloadTaskDao.updatePausedOrState(
+                    id = dlId,
+                    state = DownloadTaskState.PAUSED,
+                    downloadedOffset = maxOf(current.downloadedOffset, prefix),
+                    error = if (currentPrefs.wifiOnlyDownloads && !networkMonitor.isOnWifiOrUnmetered()) {
+                        "Paused — waiting for Wi-Fi"
+                    } else {
+                        "Paused — waiting for network"
+                    },
+                    retryOnNetwork = true
+                )
+                fileDao.updateFileDownloadState(
+                    accountId = current.accountId,
+                    fileId = current.fileId,
+                    localPath = current.localPath,
+                    state = FileTransferState.REMOTE.name
+                )
+                return false
+            }
+
+            val update = withTimeoutOrNull(1200L) {
+                tdLibManager.fileUpdates.first { it.id == task.fileId }
+            } ?: tdLibManager.refreshFileState(task.accountId, task.fileId)
+
+            if (update != null) {
+                val latestAfterUpdate = downloadTaskDao.getById(dlId) ?: return true
+                if (latestAfterUpdate.state == DownloadTaskState.PAUSED) {
+                    tdLibManager.cancelDownloadFile(latestAfterUpdate.accountId, latestAfterUpdate.fileId)
+                    return true
+                }
+
+                val total = update.effectiveSize.coerceAtLeast(current.totalSize).coerceAtLeast(1L)
+                val done = maxOf(
+                    latestAfterUpdate.downloadedOffset,
+                    update.downloadedSize,
+                    if (update.downloadOffset > 0L) update.downloadOffset + update.downloadedPrefixSize else update.downloadedPrefixSize
+                ).coerceIn(0L, total)
+                val percent = ((done * 100L) / total).toInt().coerceIn(0, 100)
+
+                setForegroundSafe(createForegroundInfo(workerTransferId.toInt(), task.fileName, false, percent))
+
+                if (update.isDownloadingCompleted && !update.localPath.isNullOrBlank()) {
+                    notificationHelper.notifyTransferComplete(workerTransferId.toInt(), task.fileName, isUpload = false)
+                    return true
+                }
+
+                // If TDLib unexpectedly stopped downloading while not paused/completed, restart from latest offset
+                if (!update.isDownloadingActive) {
+                    val nextOffset = maxOf(done, tdLibManager.getDownloadedPrefixSize(current.accountId, current.fileId, 0L))
+                    tdLibManager.startDownloadFile(
+                        accountId = current.accountId,
+                        fileId = current.fileId,
+                        offset = nextOffset,
+                        priority = 32
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun handleUploadWork(transferId: Long): Result {
         val transfer = transferDao.getById(transferId) ?: return Result.success()
         if (transfer.state == TransferState.PAUSED.name || transfer.state == TransferState.DONE.name) {
             return Result.success()
         }
 
-        val isUpload = transfer.type == "UP"
-        if (!isUpload && prefs.preferences.first().wifiOnlyDownloads && !networkMonitor.isOnWifiOrUnmetered()) {
-            transferDao.updateState(transferId, TransferState.QUEUED.name, "Waiting for Wi-Fi")
-            return Result.retry()
-        }
-
-        setForegroundSafe(createForegroundInfo(transferId.toInt(), transfer.fileName, isUpload, 0))
+        setForegroundSafe(createForegroundInfo(transferId.toInt(), transfer.fileName, true, 0))
         queueManager.markRunning(transferId)
 
         return try {
-            if (isUpload) {
-                executeUpload(transferId)
-            } else {
-                executeDownload(transferId)
-            }
+            executeUpload(transferId)
             queueManager.scheduleQueueProcessing()
             Result.success()
         } catch (ce: CancellationException) {
@@ -78,45 +287,6 @@ class TransferWorker @AssistedInject constructor(
                 notificationHelper.notifyTransferFailed(transferId.toInt(), transfer.fileName, t.message)
                 queueManager.scheduleQueueProcessing()
                 Result.failure()
-            }
-        }
-    }
-
-    private suspend fun executeDownload(transferId: Long) {
-        val transfer = transferDao.getById(transferId) ?: return
-        tdLibManager.startSessionForAccount(transfer.accountId)
-        val initialFile = tdLibManager.startDownloadFile(transfer.accountId, transfer.fileId)
-        if (initialFile.isDownloadingCompleted && !initialFile.localPath.isNullOrBlank()) {
-            notificationHelper.notifyTransferComplete(transferId.toInt(), transfer.fileName, isUpload = false)
-            return
-        }
-
-        // Monitor file updates until completed, paused, or cancelled (with GetFile fallback so rapid events are never missed)
-        while (true) {
-            val current = transferDao.getById(transferId) ?: return
-            if (current.state == TransferState.DONE.name) {
-                notificationHelper.notifyTransferComplete(transferId.toInt(), current.fileName, isUpload = false)
-                return
-            }
-            if (current.state == TransferState.PAUSED.name || current.state == TransferState.FAILED.name) {
-                tdLibManager.cancelDownloadFile(current.accountId, current.fileId)
-                return
-            }
-
-            val update = withTimeoutOrNull(1200L) {
-                tdLibManager.fileUpdates.first { it.id == transfer.fileId }
-            } ?: tdLibManager.refreshFileState(transfer.accountId, transfer.fileId)
-
-            if (update != null) {
-                val percent = if (update.effectiveSize > 0) {
-                    ((update.downloadedSize * 100) / update.effectiveSize).toInt().coerceIn(0, 100)
-                } else 0
-                setForegroundSafe(createForegroundInfo(transferId.toInt(), transfer.fileName, false, percent))
-
-                if (update.isDownloadingCompleted && !update.localPath.isNullOrBlank()) {
-                    notificationHelper.notifyTransferComplete(transferId.toInt(), transfer.fileName, isUpload = false)
-                    return
-                }
             }
         }
     }
@@ -167,7 +337,6 @@ class TransferWorker @AssistedInject constructor(
             val uploadedFile = sentMsg.file
             if (uploadedFile != null) {
                 transferDao.updateTdlibIds(transferId, uploadedFile.fileId, sentMsg.id)
-                // Wait briefly for upload completion update or monitor progress
                 var finished = false
                 var lastBytes = 0L
                 var lastTime = System.currentTimeMillis()
@@ -211,7 +380,6 @@ class TransferWorker @AssistedInject constructor(
                 }
             }
 
-            // Clean up optimistic temporary file row (negative messageId)
             if (transfer.messageId < 0L) {
                 fileDao.deleteMessages(transfer.accountId, transfer.chatId, listOf(transfer.messageId))
             }
@@ -256,7 +424,6 @@ class TransferWorker @AssistedInject constructor(
         if (candidate.exists()) {
             candidate.delete()
         }
-        // Also support direct file:// URI inside cacheDir/camera_temp
         if (uri.scheme == "file") {
             uri.path?.let { path ->
                 val direct = File(path)

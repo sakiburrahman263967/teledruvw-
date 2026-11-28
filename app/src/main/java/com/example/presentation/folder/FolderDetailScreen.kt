@@ -27,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
-import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
@@ -71,7 +70,6 @@ import com.example.domain.model.FileSortOption
 import com.example.domain.model.FileTransferState
 import androidx.compose.foundation.layout.size
 import com.example.presentation.ui.components.ActionRowCard
-import com.example.presentation.ui.components.ApkQuickCard
 import com.example.presentation.ui.components.FileContextSheet
 import com.example.presentation.ui.components.FileGridItemCard
 import com.example.presentation.ui.components.FileListItemCard
@@ -88,13 +86,20 @@ import com.example.presentation.ui.theme.TeledruvwPalette
 @Composable
 fun FolderDetailScreen(
     onBack: () -> Unit,
-    onOpenMediaViewer: (accountId: Long, chatId: Long, messageId: Long) -> Unit,
+    onOpenMediaViewer: (
+        accountId: Long,
+        chatId: Long,
+        messageId: Long,
+        filterCategory: String,
+        sortOption: String,
+        searchQuery: String
+    ) -> Unit,
     viewModel: FolderDetailViewModel = hiltViewModel()
 ) {
     val neu = LocalNeumorphicColors.current
     val folder by viewModel.folder.collectAsStateWithLifecycle()
     val files by viewModel.files.collectAsStateWithLifecycle()
-    val apkFiles by viewModel.apkFiles.collectAsStateWithLifecycle()
+    val categoryCounts by viewModel.categoryCounts.collectAsStateWithLifecycle()
     val isGridMode by viewModel.isGridMode.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
     val sortOption by viewModel.sortOption.collectAsStateWithLifecycle()
@@ -138,7 +143,14 @@ fun FolderDetailScreen(
         if (selectedIds.isNotEmpty()) {
             viewModel.toggleSelection(file.messageId)
         } else if (file.category == FileCategory.IMAGES || file.category == FileCategory.VIDEOS) {
-            onOpenMediaViewer(file.accountId, file.chatId, file.messageId)
+            onOpenMediaViewer(
+                file.accountId,
+                file.chatId,
+                file.messageId,
+                selectedCategory.name,
+                sortOption.name,
+                searchQuery
+            )
         } else if (file.state == FileTransferState.DOWNLOADED && !file.localPath.isNullOrBlank()) {
             viewModel.openExternal(file)
         } else {
@@ -308,9 +320,11 @@ fun FolderDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(vertical = 2.dp)
                     ) {
-                        items(FileCategory.entries) { category ->
+                        items(FolderDetailViewModel.FILTER_CATEGORIES) { category ->
+                            val count = categoryCounts[category] ?: 0
+                            val chipLabel = if (count > 0) "${category.label} ($count)" else category.label
                             NeumorphicChip(
-                                label = category.label,
+                                label = chipLabel,
                                 selected = category == selectedCategory,
                                 onClick = { viewModel.selectCategory(category) },
                                 modifier = Modifier.testTag("filter_chip_${category.name}")
@@ -327,50 +341,6 @@ fun FolderDetailScreen(
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
-
-                    if (apkFiles.isNotEmpty() &&
-                        (selectedCategory == FileCategory.ALL || selectedCategory == FileCategory.DOCUMENTS)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("apk_files_section")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(bottom = 8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Android,
-                                    contentDescription = null,
-                                    tint = TeledruvwPalette.SuccessTeal,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "APK Files (${apkFiles.size})",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                            }
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                contentPadding = PaddingValues(vertical = 2.dp)
-                            ) {
-                                items(apkFiles, key = { "apk_${it.id}" }) { apk ->
-                                    val transfer = activeTransfers[apk.fileId] ?: activeTransfers[apk.messageId.toInt()]
-                                    ApkQuickCard(
-                                        file = apk,
-                                        activeTransfer = transfer,
-                                        selected = selectedIds.contains(apk.messageId),
-                                        onClick = { handleFileTap(apk) },
-                                        onLongClick = { contextFile = apk }
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(12.dp))
-                        }
-                    }
 
                     if (files.isEmpty()) {
                         Box(
@@ -504,10 +474,14 @@ fun FolderDetailScreen(
     }
 
     contextFile?.let { file ->
+        val transfer = activeTransfers[file.fileId] ?: activeTransfers[file.messageId.toInt()]
         FileContextSheet(
             file = file,
+            activeTransfer = transfer,
             onToggleStar = { viewModel.toggleStar(file) },
             onDownload = { viewModel.downloadFile(file) },
+            onPauseTransfer = viewModel::pauseTransfer,
+            onResumeTransfer = viewModel::resumeTransfer,
             onSaveToDevice = { viewModel.saveToDevice(file) },
             onShare = { viewModel.shareFile(file) },
             onDelete = { viewModel.deleteFile(file) },

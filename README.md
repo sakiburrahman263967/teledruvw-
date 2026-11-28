@@ -1,115 +1,237 @@
-# Teledruvw — Personal Cloud Storage on Telegram
+<div align="center">
 
-> Your Telegram account, turned into your own Google Drive-style cloud storage. Beautiful, private, and yours.
+# ☁️ Teledruvw
 
-[![Build](https://github.com/sakiburrahman263967/teledruvw-/actions/workflows/build.yml/badge.svg)](https://github.com/sakiburrahman263967/teledruvw-/actions)
-[![Release](https://img.shields.io/github/v/release/sakiburrahman263967/teledruvw-)](https://github.com/sakiburrahman263967/teledruvw-/releases)
-[![Platform](https://img.shields.io/badge/Platform-Android-green.svg)](https://github.com/sakiburrahman263967/teledruvw-/releases)
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-blue.svg)](https://kotlinlang.org)
+### Your Telegram account, turned into a beautiful personal cloud drive.
+
+*Groups → folders · Files → your drive · Water-inspired neumorphic design*
+
+[![Release](https://img.shields.io/github/v/release/sakiburrahman263967/teledruvw-?style=for-the-badge&color=1E9BD7&label=Latest)](https://github.com/sakiburrahman263967/teledruvw-/releases)
+![Platform](https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
+![TDLib](https://img.shields.io/badge/Telegram-TDLib-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)
+![Size](https://img.shields.io/badge/APK-~44%20MB-2EC4B6?style=for-the-badge)
+
+**[📥 Download](#-download) · [✨ Features](#-features) · [🚀 Quick start](#-get-started-in-2-minutes) · [🛠 Tech stack](#-tech-stack) · [🔨 Build](#-build-it-yourself) · [❓ FAQ](#-faq--troubleshooting)**
+
+</div>
+
+---
 
 ## 📥 Download
 
-Get the latest APK from the [**Releases page**](https://github.com/sakiburrahman263967/teledruvw-/releases) and install it on your Android phone. No computer needed.
+Get the latest APK from the **[Releases page](https://github.com/sakiburrahman263967/teledruvw-/releases)** and install it on your Android phone. No computer needed.
 
-> 💡 **Tip:** grab **app-release.apk** — the R8-minified release build. Just ~44 MB, down from ~115 MB.
+> 💡 **Tip:** grab `app-release.apk`. It is the R8-minified build, only **~44 MB** (down from ~115 MB).
 
-## ♾️ Unlimited Storage — No Limits, No Subscription
+---
 
-> # Store as much as you want.
->
-> **🚫 No storage caps. 🚫 No subscriptions. 🚫 No premium plans. 🚫 No ads.**
->
-> Your Telegram account **is** your drive — photos, videos, documents, APKs, everything. Teledruvw just makes it beautiful, fast and organised.
+## 💾 Free, Generous Storage
+
+Your Telegram account **is** your drive. Photos, videos, documents, APKs, archives, everything lives in your own groups, channels and Saved Messages.
+
+| | |
+|---|---|
+| 🆓 **Free** | No subscription, no premium plan, no ads in Teledruvw |
+| 📦 **Per-file size** | Up to **2 GB** per file (4 GB with Telegram Premium) |
+| 🗂️ **Total space** | No fixed cap set by the app. Storage is provided by Telegram |
+| 🔐 **Yours** | Files stay in your own Telegram account, never on our servers |
+
+---
 
 ## ✨ What is Teledruvw?
 
-Teledruvw turns your personal Telegram account into a cloud drive. Your groups, channels and Saved Messages become folders — your photos, videos, documents and APKs live there, organised and searchable, with a calm water-inspired design.
+Teledruvw turns your personal Telegram account into a Google Drive-style cloud. Every group, channel and Saved Messages chat becomes a **folder**. Photos, videos, documents and APKs inside them are organised, searchable and previewed, all with a calm **neumorphic + water-wave** design.
 
-## 🌟 Main Features
+---
 
-### 📱 1. Core System & Accounts
+## 🌟 Features
 
-- ☁️ **Telegram as Cloud Drive — Unlimited Storage** — use your own Telegram groups, channels and Saved Messages as cloud storage. No storage limits, no subscriptions.
-- 👥 **Multi-Account Support** — add multiple Telegram accounts and switch between them in seconds.
-- 🔑 **In-App API Setup** — enter your own `api_id` and `api_hash` when you first open the app. No hardcoded keys, ever.
-- 🔐 **Full Login Flow** — phone number, OTP code and 2FA password, all supported.
+### 📱 Accounts & Login
+| | Feature | Details |
+|---|---|---|
+| ☁️ | **Telegram as Cloud Drive** | Use your own groups, channels and Saved Messages as storage |
+| 👥 | **Multi-Account** | Add several Telegram accounts and switch between them in seconds, each with its own folders |
+| 🔑 | **In-App API Setup** | Enter your own `api_id` and `api_hash` on first launch. No hardcoded keys, ever |
+| 🔐 | **Full Login Flow** | Phone number, OTP code and 2FA cloud password |
+| ♻️ | **Auto-Login** | Session is saved securely. Close or kill the app and you land straight on Home, with no API keys or OTP again |
+| 🚪 | **Safe Logout** | Logs out only when *you* choose to. The app never signs you out on its own |
 
-### 🎨 2. Design & UI/UX
+### 🎨 Design & UI/UX
+| | Feature | Details |
+|---|---|---|
+| 💧 | **Neumorphism + Water Theme** | Soft 3D cards with a live animated water-wave background and tap ripples |
+| 🌗 | **Dark / Light / System** | Three themes to match your mood |
+| 🔋 | **Reduce Motion** | Turn off the water animation to save battery |
+| 📲 | **Edge-to-edge UI** | Modern Android 13+ look with the new permission system |
 
-- 💧 **Neumorphism + Water Theme** — soft 3D neumorphic cards with a live animated water-wave background.
-- 🌗 **Dark & Light Mode** — System, Light and Dark — three themes to match your mood.
-- 🔋 **Reduce Motion** — turn off the water animation to save battery.
+### 📁 Folders
+| | Feature | Details |
+|---|---|---|
+| 🔄 | **Real-Time Sync** | Every group you are in shows up automatically. New groups, renames, new messages and unread counts update live |
+| 🖼️ | **Folder Thumbnails** | The latest photo in a group becomes the folder cover |
+| ➕ | **Create Folders** | Create a new private group or channel right from the app, and use it as a personal folder |
+| ✅ | **Multi-Select** | Long-press folders to select many and archive or leave them together |
+| 🔍 | **Folder Search** | Find any folder by name instantly |
+| 🔔 | **Unread Badges** | See which groups have new activity |
 
-### 📁 3. Folders & File Management
+### 📄 Files & Browsing
+| | Feature | Details |
+|---|---|---|
+| 🧭 | **Filters** | All · Images · Videos · Audio · Documents · Archives. APK files live under **Documents** |
+| ↕️ | **Sorting** | By name, size or date |
+| 🔲 | **List & Grid View** | Switch with one tap. Grid shows image and video thumbnails |
+| 🔍 | **File Search** | Search inside any folder |
+| ⭐ | **Favorites** | Star **any** file from the long-press menu, in every filter and view. Also from the viewer. Saved per account, synced live, and kept after restarts |
+| 🗑️ | **Delete** | Removes the file from Telegram as well |
+| ♾️ | **Infinite Scroll** | Browse the full history of a folder |
 
-- 🔄 **Real-Time Sync** — every group you are in shows up automatically as a folder.
-- 🖼️ **Folder Thumbnails** — the latest photo inside a group becomes the folder cover.
-- ✅ **Multi-Select Folders** — long-press to select multiple folders and archive or leave them together.
-- ➕ **Create Folders** — create new private groups or channels (folders) right from the app.
+### 🎬 Media Viewer & Video Player
+| | Feature | Details |
+|---|---|---|
+| 🖼️ | **Full-Screen Image Viewer** | Pinch-to-zoom, pan, double-tap zoom |
+| 👆 | **Swipe Gallery** | Swipe left and right through all photos and videos of the current folder, filter and sort |
+| ▶️ | **Built-in Video Player** | AndroidX **Media3 ExoPlayer**: play/pause, seek bar, timestamps, fullscreen and rotation without restart |
+| 🌊 | **Progressive Streaming** | Videos start playing while they are still downloading. Seeking jumps the download to the new position |
+| ⭐ | **Star in Viewer** | Favorite the current photo or video without leaving full screen |
+| 🧯 | **Smart Fallback** | Formats ExoPlayer can't play (e.g. AVI, FLV, WMV) offer **Open with another app** instead of crashing |
+| 🎞️ | **Wide Format Support** | MP4, MKV, WebM, MOV, 3GP and more |
 
-### 📄 4. File Browsing & Viewer
+### 📷 Camera & Upload
+| | Feature | Details |
+|---|---|---|
+| 📸 | **Center Camera Button** | Right in the middle of the bottom navigation bar |
+| ☁️ | **Zero Local Storage** | Photos and videos upload straight to Telegram. No gallery space used, cache files auto-deleted |
+| ⬆️ | **Multi-File Upload** | Pick many files at once, with live progress |
 
-- 📦 **Dedicated APK Section** — APK files appear in their own section at the top of a folder.
-- 👉 **Swipeable Media Viewer** — tap any photo or video to open it full screen, then swipe left and right through them all.
-- 🔍 **Filters & Sort** — filter by Images, Videos, Audio, Documents or Archives; sort by name, size or date.
-- 🔲 **List & Grid View** — view your files as a list or as a grid.
+### ⬇️ Downloads & Transfers
+| | Feature | Details |
+|---|---|---|
+| 🚀 | **Parallel Downloads** | 1 to 5 files at the same time |
+| 📋 | **Download Queue** | Waiting files queue up. **⬇ All** queues a whole folder |
+| ⏯️ | **True Pause & Resume** | Pause saves the exact byte offset. Resume continues from where it stopped, not from 0% |
+| 🔁 | **Auto-Retry** | Network dropped? The task pauses itself and retries when the connection returns |
+| 🌙 | **Background Transfers** | Uploads and downloads keep running via WorkManager even if the app is closed |
+| 📴 | **Auto-Download Off** | Off by default, so your mobile data is safe |
+| 📶 | **Wi-Fi Only Mode** | Downloads only on Wi-Fi |
+| ⏸️ | **Pause All / Resume All** | Control the whole queue from the Transfers screen |
 
-### 📷 5. Camera & Media
+### 🔒 Security & Privacy
+| | Feature | Details |
+|---|---|---|
+| 👆 | **Biometric App Lock** | Fingerprint or face unlock |
+| 🛡️ | **SQLCipher Encryption** | The local database is encrypted. The key lives in the Android Keystore |
+| 🔑 | **Credentials stay on device** | Your `api_id` / `api_hash` are stored locally and are never uploaded or hardcoded |
+| 🧹 | **Cache Management** | See cache usage and clear it in one tap |
 
-- 📸 **Center Camera Button** — a camera button right in the middle of the bottom navigation bar.
-- ☁️ **Zero Local Storage** — photos and videos taken with the camera upload straight to Telegram. No gallery space used — cache files are auto-deleted.
+### ⚡ Performance
+| | Feature | Details |
+|---|---|---|
+| 🪶 | **Ultra-Lightweight APK** | R8 minification plus arm64 and armv7-only builds shrink the app from ~115 MB to **~44 MB** |
+| 🤖 | **Android 13 Ready** | Modern permissions, stable and fully R8-tested |
+| 🧠 | **Efficient Lists** | Lazy grids/lists with on-demand thumbnail loading |
 
-### ⬆️⬇️ 6. Transfers (Download & Upload)
-
-- 🚀 **Parallel Downloads** — download 1 to 5 files at the same time for faster transfers.
-- 🌙 **Background Transfers** — uploads and downloads keep running in the background via WorkManager, even if the app is closed.
-- 📴 **Auto-Download Off** — auto-download is off by default, so your mobile data is safe.
-- 📶 **Wi-Fi Only Mode** — downloads happen on Wi-Fi only. No mobile data used.
-
-### 🔒 7. Security & Storage
-
-- 👆 **Biometric App Lock** — fingerprint or face unlock for the app.
-- 🛡️ **SQLCipher Encryption** — the local database is encrypted, so your data stays private even if the phone is compromised.
-- 🧹 **Cache Management** — check cache usage and clear it in one tap.
-
-### ⚡ 8. Performance & Optimization
-
-- 🪶 **Ultra-Lightweight APK** — R8 minification plus arm64 and armv7-only support shrink the app from ~115 MB to just ~44 MB.
-- 🤖 **Android 13 Ready** — built for modern Android with the new permission system and R8 minification, fully stable.
+---
 
 ## 🚀 Get started in 2 minutes
 
-1. Open [my.telegram.org/apps](https://my.telegram.org/apps) and sign in with your Telegram phone number.
+1. Open **[my.telegram.org/apps](https://my.telegram.org/apps)** and sign in with your Telegram phone number.
 2. Open **API development tools**, create an app, and copy your numeric `api_id` and 32-character `api_hash`.
-3. Open Teledruvw, enter them on the first screen, and tap **Save & Continue**.
+3. Open **Teledruvw**, enter them on the first screen, and tap **Save & Continue**.
 4. Sign in with your phone number, the OTP code, and your 2FA cloud password if you have one.
 
-> Your API credentials stay strictly on your device in local storage. They are never uploaded or hardcoded anywhere.
+> 🔒 Your API credentials stay **strictly on your device**. They are never uploaded or hardcoded anywhere. Never share your `api_hash` with anyone.
+
+---
 
 ## 🛠 Tech stack
 
-- **Language & UI:** Kotlin, Jetpack Compose, Material 3
-- **Architecture:** MVVM + Clean Architecture, Hilt
-- **Telegram:** TDLib via JitPack
-- **Local storage:** Room + SQLCipher, Jetpack DataStore
-- **Media & background work:** Coil, Media3 ExoPlayer, WorkManager
-- **Min SDK:** 24 · **Target SDK:** 36
+| Layer | Technology |
+|---|---|
+| Language & UI | Kotlin, Jetpack Compose, Material 3 |
+| Architecture | MVVM + Clean Architecture, Hilt |
+| Telegram | TDLib (JitPack `com.github.tdlibx:td`) |
+| Local storage | Room + SQLCipher, Jetpack DataStore, Android Keystore |
+| Media | Coil, Media3 ExoPlayer with a custom TDLib `DataSource` |
+| Background work | WorkManager |
+| SDK | Min SDK 24 · Target SDK 36 |
+
+---
 
 ## 🔨 Build it yourself
 
 ```bash
-# Build the Debug APK
+# Debug APK
 gradle :app:assembleDebug
 
-# Build the R8-minified Release APK
+# R8-minified Release APK
 gradle :app:assembleRelease
 
-# Run unit tests
+# Unit tests
 gradle :app:testDebugUnitTest
 ```
 
-No API keys or `.env` files are needed at build time. Every push to `main` also builds the APKs automatically with GitHub Actions and publishes them to [Releases](https://github.com/sakiburrahman263967/teledruvw-/releases).
+No API keys or `.env` files are needed at build time. Every push to `main` builds the APKs with GitHub Actions and publishes them to **Releases**.
 
-## ⚠️ Personal use only
+---
 
-Teledruvw is strictly for personal use. Using Telegram accounts for bulk or commercial file hosting may violate Telegram's Terms of Service.
+## ❓ FAQ & Troubleshooting
+
+<details>
+<summary><b>I updated the app and it asked me to log in again</b></summary>
+
+Some updates change how the local session is protected. Log in once and the session will then persist across restarts.
+</details>
+
+<details>
+<summary><b>"App not installed" when updating</b></summary>
+
+The new APK was signed with a different key than the installed one. Uninstall the old app and install the new APK.
+</details>
+
+<details>
+<summary><b>A video won't play in the built-in player</b></summary>
+
+AVI, FLV and WMV are not supported by Android's ExoPlayer. Tap **Open with another app** (e.g. VLC or MX Player).
+</details>
+
+<details>
+<summary><b>Downloads are slow</b></summary>
+
+Download speed is limited by Telegram's servers per account (Telegram Premium raises it). Teledruvw downloads several files in parallel (up to 5) to make the most of your connection. Using multiple internet links together (Wi-Fi plus mobile data) needs a separate app such as [net-merge](https://github.com/net-merge/net-merge). It helps most when several files download at once.
+</details>
+
+<details>
+<summary><b>Where are my files stored?</b></summary>
+
+In your own Telegram account, inside the group, channel or Saved Messages you chose. Teledruvw has no server of its own.
+</details>
+
+---
+
+## 🗺️ Roadmap
+
+- [ ] 🔐 Optional client-side encryption before upload
+- [ ] 🧩 Splitting and joining files larger than 2 GB
+- [ ] 🏷️ Tags and custom collections
+- [ ] 🔎 Global search across all folders
+- [ ] 📤 Share links and multi-file share sheet
+
+---
+
+## ⚠️ Important Notes
+
+- **Personal use only.** Using Telegram accounts for bulk or commercial file hosting may violate [Telegram's Terms of Service](https://telegram.org/tos) and can lead to account limits.
+- Files in normal Telegram chats are stored on Telegram's servers and are **not** end-to-end encrypted. Keep truly sensitive files encrypted before uploading.
+- Telegram offers no storage guarantee. Keep a backup of anything irreplaceable.
+- Deleting a group or channel, or losing the Telegram account, also deletes the files stored in it.
+
+---
+
+<div align="center">
+
+Made with 💧 and Kotlin by **[Sakibur Rahman](https://github.com/sakiburrahman263967)**
+
+⭐ Star the repo if Teledruvw is useful to you.
+
+</div>

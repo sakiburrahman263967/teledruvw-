@@ -1,10 +1,14 @@
 package com.example.data.tdlib
 
 import android.content.Context
+import android.util.Log
+import com.example.data.db.DatabaseKeyManager
 import com.example.data.db.dao.AccountDao
+import com.example.data.db.dao.DownloadTaskDao
+import com.example.data.db.dao.FavoriteDao
 import com.example.data.db.dao.FileDao
 import com.example.data.db.dao.FolderDao
-import com.example.data.db.dao.TransferDao
+import com.example.data.db.entity.DownloadTaskState
 import com.example.data.db.entity.FileEntity
 import com.example.data.db.entity.FolderEntity
 import com.example.data.prefs.UserPreferencesDataStore
@@ -13,7 +17,6 @@ import com.example.domain.model.CloudFile
 import com.example.domain.model.FileCategory
 import com.example.domain.model.FileTransferState
 import com.example.domain.model.FolderType
-import com.example.domain.model.TransferState
 import com.example.util.NetworkMonitor
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +36,7 @@ import kotlinx.coroutines.sync.withLock
 import org.drinkless.tdlib.TdApi
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -45,18 +49,22 @@ import javax.inject.Singleton
 class TdLibManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val bridge: TdLibClientBridge,
+    private val databaseKeyManager: DatabaseKeyManager,
     private val accountDao: AccountDao,
     private val folderDao: FolderDao,
     private val fileDao: FileDao,
-    private val transferDao: TransferDao,
+    private val favoriteDao: FavoriteDao,
+    private val downloadTaskDao: DownloadTaskDao,
     private val prefs: UserPreferencesDataStore,
     private val networkMonitor: NetworkMonitor
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sessionMutex = Mutex()
+    private val clientGeneration = AtomicLong(0L)
 
-    private var activeAccountId: Long = -1L
-    private var activeClient: TdClientHandle? = null
+    @Volatile private var activeAccountId: Long = -1L
+    @Volatile private var activeClient: TdClientHandle? = null
+    @Volatile private var activeClientGen: Long = 0L
     private var currentPhoneNumber: String = ""
     private var currentUserId: Long = 0L
 
@@ -86,33 +94,61 @@ class TdLibManager @Inject constructor(
 
         val currentPrefs = prefs.preferences.first()
         if (!currentPrefs.hasValidTelegramCredentials) {
+            Log.d(TAG_AUTH, "MissingApiCredentials for account=$accountId")
             _authState.value = AuthState.MissingApiCredentials
             return@withLock
         }
 
+        Log.d(TAG_AUTH, "Initializing TDLib client for account=$accountId")
         _authState.value = AuthState.Initializing
         bridge.executeLogVerbosity(1)
 
+        val gen = clientGeneration.incrementAndGet()
+        activeClientGen = gen
+
         runCatching {
             val handle = bridge.createClient(
-                onUpdate = { update -> handleTdUpdate(accountId, update) },
+                onUpdate = { update ->
+                    if (activeClientGen == gen) {
+                        handleTdUpdate(accountId, gen, update)
+                    }
+                },
                 onException = { err ->
-                    _authState.value = AuthState.Error(err.message ?: "TDLib runtime error")
+                    if (activeClientGen == gen) {
+                        Log.e(TAG_AUTH, "TDLib client exception: ${err.message}", err)
+                        _authState.value = AuthState.Error(err.message ?: "TDLib runtime error")
+                    }
                 }
             )
             activeClient = handle
         }.onFailure { err ->
+            Log.e(TAG_AUTH, "Failed to initialize TDLib client: ${err.message}", err)
             _authState.value = AuthState.Error(err.message ?: "Failed to initialize TDLib client")
         }
     }
 
     suspend fun closeSession() = sessionMutex.withLock {
+        Log.d(TAG_AUTH, "Closing TDLib session for account=$activeAccountId")
         closeCurrentClientInternal()
         activeAccountId = -1L
         _authState.value = AuthState.LoggedOut
     }
 
+    suspend fun logOutAndClose(accountId: Long) = sessionMutex.withLock {
+        Log.d(TAG_AUTH, "Explicit user LogOut for account=$accountId")
+        val handle = activeClient
+        if (activeAccountId == accountId && handle != null && !handle.closed.get()) {
+            runCatching { bridge.send(handle, bridge.buildLogOut()) }
+        }
+        closeCurrentClientInternal()
+        if (activeAccountId == accountId) {
+            activeAccountId = -1L
+            _authState.value = AuthState.LoggedOut
+        }
+    }
+
     private suspend fun closeCurrentClientInternal() {
+        activeClientGen = clientGeneration.incrementAndGet()
         val handle = activeClient ?: return
         activeClient = null
         if (!handle.closed.getAndSet(true)) {
@@ -303,34 +339,56 @@ class TdLibManager @Inject constructor(
         }
     }
 
-    suspend fun startDownloadFile(accountId: Long, fileId: Int): TdFileInfo {
+    suspend fun startDownloadFile(
+        accountId: Long,
+        fileId: Int,
+        offset: Long = 0L,
+        priority: Int = 32
+    ): TdFileInfo {
         val handle = ensureClient(accountId)
             ?: throw IllegalStateException("TDLib session not active")
-        val tdFile = bridge.send(handle, bridge.buildDownloadFile(fileId, priority = 16))
+        val tdFile = bridge.send(
+            handle,
+            bridge.buildDownloadFile(fileId = fileId, priority = priority, offset = offset, limit = 0L)
+        )
         val info = bridge.parseFileInfo(tdFile)
         handleFileProgressUpdate(accountId, info)
         _fileUpdates.tryEmit(info)
         return info
     }
 
-    suspend fun refreshFileState(accountId: Long, fileId: Int): TdFileInfo? {
+    suspend fun getFileInfo(accountId: Long, fileId: Int): TdFileInfo? {
         val handle = ensureClient(accountId) ?: return null
         val tdFile = runCatching { bridge.send(handle, bridge.buildGetFile(fileId)) }.getOrNull() ?: return null
-        val info = bridge.parseFileInfo(tdFile)
+        return bridge.parseFileInfo(tdFile)
+    }
+
+    suspend fun getDownloadedPrefixSize(accountId: Long, fileId: Int, offset: Long = 0L): Long {
+        val handle = ensureClient(accountId) ?: return 0L
+        val prefix = runCatching {
+            bridge.send(handle, bridge.buildGetFileDownloadedPrefixSize(fileId, offset)).size
+        }.getOrNull()
+        if (prefix != null && prefix >= 0L) return prefix
+        val info = getFileInfo(accountId, fileId) ?: return 0L
+        return if (offset == 0L) maxOf(info.downloadedPrefixSize, info.downloadedSize) else 0L
+    }
+
+    suspend fun refreshFileState(accountId: Long, fileId: Int): TdFileInfo? {
+        val info = getFileInfo(accountId, fileId) ?: return null
         handleFileProgressUpdate(accountId, info)
         return info
     }
 
     suspend fun cancelDownloadFile(accountId: Long, fileId: Int) {
         val handle = activeClient ?: return
-        if (activeAccountId == accountId) {
+        if (activeAccountId == accountId && !handle.closed.get()) {
             runCatching { bridge.send(handle, bridge.buildCancelDownloadFile(fileId)) }
         }
     }
 
     suspend fun cancelUploadFile(accountId: Long, fileId: Int) {
         val handle = activeClient ?: return
-        if (activeAccountId == accountId) {
+        if (activeAccountId == accountId && !handle.closed.get()) {
             runCatching { bridge.send(handle, bridge.buildCancelUploadFile(fileId)) }
         }
     }
@@ -353,6 +411,7 @@ class TdLibManager @Inject constructor(
 
     fun deleteAccountFiles(accountId: Long) {
         getAccountStorageDir(accountId).deleteRecursively()
+        databaseKeyManager.clearLegacyTdlibFlag()
     }
 
     private fun ensureClient(accountId: Long): TdClientHandle? {
@@ -360,10 +419,11 @@ class TdLibManager @Inject constructor(
         return if (handle != null && !handle.closed.get() && activeAccountId == accountId) handle else null
     }
 
-    private fun handleTdUpdate(accountId: Long, update: TdUpdate) {
+    private fun handleTdUpdate(accountId: Long, gen: Long, update: TdUpdate) {
         scope.launch {
+            if (activeClientGen != gen) return@launch
             when (update) {
-                is TdUpdate.Authorization -> handleAuthUpdate(accountId, update.state)
+                is TdUpdate.Authorization -> handleAuthUpdate(accountId, gen, update.state)
                 is TdUpdate.NewChat -> upsertChatFolder(accountId, update.chat)
                 is TdUpdate.ChatTitle -> folderDao.updateTitle(accountId, update.chatId, update.title)
                 is TdUpdate.ChatUnreadCount -> folderDao.updateUnreadCount(accountId, update.chatId, update.unreadCount)
@@ -431,24 +491,38 @@ class TdLibManager @Inject constructor(
         }
     }
 
-    private suspend fun handleAuthUpdate(accountId: Long, state: TdAuthState) {
+    private suspend fun handleAuthUpdate(accountId: Long, gen: Long, state: TdAuthState) {
+        if (activeClientGen != gen) return
         val handle = activeClient ?: return
+        Log.d(TAG_AUTH, "UpdateAuthorizationState for account=$accountId -> $state")
         when (state) {
             TdAuthState.WaitTdlibParameters -> {
                 val baseDir = getAccountStorageDir(accountId)
-                val dbDir = File(baseDir, "db").apply { mkdirs() }.absolutePath
-                val filesDir = File(baseDir, "files").apply { mkdirs() }.absolutePath
+                val dbDirFile = File(baseDir, "db").apply { mkdirs() }
+                val filesDirFile = File(baseDir, "files").apply { mkdirs() }
                 val currentPrefs = prefs.preferences.first()
                 if (!currentPrefs.hasValidTelegramCredentials) {
+                    Log.d(TAG_AUTH, "Credentials missing during WaitTdlibParameters; switching to MissingApiCredentials")
                     closeCurrentClientInternal()
                     _authState.value = AuthState.MissingApiCredentials
                     return
                 }
                 val apiId = currentPrefs.telegramApiId
                 val apiHash = currentPrefs.telegramApiHash.trim()
+                val encryptionKey = databaseKeyManager.getOrCreateTdlibEncryptionKey(dbDirFile)
                 runCatching {
-                    bridge.send(handle, bridge.buildSetTdlibParameters(dbDir, filesDir, apiId, apiHash))
+                    bridge.send(
+                        handle,
+                        bridge.buildSetTdlibParameters(
+                            databaseDirectory = dbDirFile.absolutePath,
+                            filesDirectory = filesDirFile.absolutePath,
+                            databaseEncryptionKey = encryptionKey,
+                            apiId = apiId,
+                            apiHash = apiHash
+                        )
+                    )
                 }.onFailure {
+                    Log.e(TAG_AUTH, "SetTdlibParameters failed: ${it.message}", it)
                     _authState.value = AuthState.Error(it.message ?: "Failed to configure TDLib parameters")
                 }
             }
@@ -502,7 +576,7 @@ class TdLibManager @Inject constructor(
             }
             TdAuthState.Closing -> Unit
             TdAuthState.Closed -> {
-                if (activeAccountId == accountId) {
+                if (activeAccountId == accountId && activeClientGen == gen) {
                     _authState.value = AuthState.LoggedOut
                 }
             }
@@ -557,6 +631,7 @@ class TdLibManager @Inject constructor(
             existing?.state == FileTransferState.DOWNLOADING.name -> FileTransferState.DOWNLOADING
             else -> FileTransferState.REMOTE
         }
+        val isFav = (existing?.isStarred == true) || favoriteDao.isFavorite(accountId, chatId, messageId)
         fileDao.upsert(
             FileEntity(
                 id = existing?.id ?: 0L,
@@ -568,9 +643,10 @@ class TdLibManager @Inject constructor(
                 mime = file.mime,
                 size = file.size,
                 date = dateMillis,
-                isStarred = existing?.isStarred ?: false,
+                isStarred = isFav,
                 localPath = file.localPath ?: existing?.localPath,
                 thumbnailPath = file.thumbnailPath ?: existing?.thumbnailPath,
+                thumbnailFileId = file.thumbnailFileId ?: existing?.thumbnailFileId,
                 state = state.name
             )
         )
@@ -651,9 +727,19 @@ class TdLibManager @Inject constructor(
             )
         }
 
-        val transfer = transferDao.findActiveDownload(accountId, file.id) ?: return
-        val total = file.effectiveSize.coerceAtLeast(1L)
-        val done = file.downloadedSize.coerceAtLeast(0L)
+        val task = downloadTaskDao.findByFile(accountId, file.id) ?: return
+        if (task.state == DownloadTaskState.PAUSED) {
+            // Do not overwrite user-paused state on stale trailing UpdateFile events
+            return
+        }
+
+        val total = file.effectiveSize.coerceAtLeast(task.totalSize).coerceAtLeast(1L)
+        val rawDone = maxOf(
+            file.downloadedSize,
+            if (file.downloadOffset > 0L) file.downloadOffset + file.downloadedPrefixSize else file.downloadedPrefixSize
+        ).coerceIn(0L, total)
+        val done = maxOf(task.downloadedOffset.coerceAtMost(total), rawDone)
+
         val now = System.currentTimeMillis()
         val prev = speedTrackers[file.id]
         val speed = if (prev != null && now > prev.second) {
@@ -665,26 +751,26 @@ class TdLibManager @Inject constructor(
 
         if (file.isDownloadingCompleted && !file.localPath.isNullOrBlank()) {
             speedTrackers.remove(file.id)
-            transferDao.updateProgress(
-                id = transfer.id,
-                state = TransferState.DONE.name,
-                progress = 1f,
-                bytesDone = total,
-                bytesTotal = total,
+            downloadTaskDao.updateProgress(
+                id = task.id,
+                state = DownloadTaskState.DONE,
+                downloadedOffset = total,
+                totalSize = total,
                 speed = 0L,
                 localPath = file.localPath,
-                error = null
+                error = null,
+                retryOnNetwork = false
             )
         } else if (file.isDownloadingActive) {
-            transferDao.updateProgress(
-                id = transfer.id,
-                state = TransferState.RUNNING.name,
-                progress = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f),
-                bytesDone = done,
-                bytesTotal = total,
+            downloadTaskDao.updateProgress(
+                id = task.id,
+                state = DownloadTaskState.DOWNLOADING,
+                downloadedOffset = done,
+                totalSize = total,
                 speed = speed,
                 localPath = file.localPath,
-                error = null
+                error = null,
+                retryOnNetwork = false
             )
         }
     }
@@ -701,5 +787,9 @@ class TdLibManager @Inject constructor(
         }
         val errMsg = result.exceptionOrNull()?.message
         runCatching { bridge.send(handle, bridge.buildFinishFileGeneration(gen.generationId, errMsg)) }
+    }
+
+    companion object {
+        private const val TAG_AUTH = "Auth"
     }
 }

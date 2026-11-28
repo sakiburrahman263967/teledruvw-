@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -25,16 +26,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.model.Account
 import com.example.domain.model.AuthState
+import com.example.presentation.ui.components.NeumorphicButton
 import com.example.presentation.ui.components.NeumorphicCard
 import com.example.presentation.ui.components.WaterBackground
 import com.example.presentation.ui.theme.LocalNeumorphicColors
-import kotlinx.coroutines.delay
+import com.example.presentation.ui.theme.TeledruvwPalette
 
 @Composable
 fun SplashScreen(
@@ -55,34 +60,17 @@ fun SplashScreen(
         alpha.animateTo(1f, animationSpec = tween(450))
     }
 
-    LaunchedEffect(authState, currentAccount) {
-        delay(800)
+    // Wait for the first definitive UpdateAuthorizationState from TDLib instead of timing out prematurely.
+    LaunchedEffect(authState) {
         when (authState) {
+            AuthState.Initializing -> Unit
             is AuthState.Ready -> onNavigateToHome()
             is AuthState.WaitingCode -> onNavigateToCode()
             is AuthState.WaitingPassword -> onNavigateToPassword()
             is AuthState.MissingApiCredentials -> onNavigateToApiCredentials()
-            is AuthState.WaitingPhoneNumber,
-            is AuthState.Error,
-            AuthState.LoggedOut -> {
-                if (currentAccount != null && currentAccount.tdlibUserId > 0L) {
-                    onNavigateToHome()
-                } else {
-                    onNavigateToPhoneLogin()
-                }
-            }
-            AuthState.Initializing -> {
-                delay(1200)
-                when (authState) {
-                    is AuthState.MissingApiCredentials -> onNavigateToApiCredentials()
-                    is AuthState.Ready -> onNavigateToHome()
-                    else -> if (currentAccount != null && currentAccount.tdlibUserId > 0L) {
-                        onNavigateToHome()
-                    } else {
-                        onNavigateToPhoneLogin()
-                    }
-                }
-            }
+            is AuthState.WaitingPhoneNumber -> onNavigateToPhoneLogin()
+            AuthState.LoggedOut -> onNavigateToPhoneLogin()
+            is AuthState.Error -> Unit
         }
     }
 
@@ -130,11 +118,33 @@ fun SplashScreen(
 
                 Spacer(modifier = Modifier.height(28.dp))
 
-                CircularProgressIndicator(
-                    color = neu.waterPrimary,
-                    strokeWidth = 3.dp,
-                    modifier = Modifier.size(28.dp)
-                )
+                if (authState is AuthState.Error) {
+                    Text(
+                        text = authState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TeledruvwPalette.ErrorCoral,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    if (currentAccount != null && currentAccount.tdlibUserId > 0L) {
+                        NeumorphicButton(
+                            onClick = onNavigateToHome,
+                            modifier = Modifier.testTag("splash_offline_vault_button")
+                        ) {
+                            Text("Open Cached Vault", color = Color.White)
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    TextButton(onClick = onNavigateToPhoneLogin) {
+                        Text("Continue to Sign In")
+                    }
+                } else {
+                    CircularProgressIndicator(
+                        color = neu.waterPrimary,
+                        strokeWidth = 3.dp,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
             }
         }
     }

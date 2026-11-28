@@ -6,12 +6,14 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.ThemeMode
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -136,7 +138,21 @@ class UserPreferencesDataStore @Inject constructor(
         }
     }
 
+    suspend fun getActiveAccountId(): Long? =
+        context.dataStore.data.map { it[KEY_ACTIVE_ACCOUNT_ID] }.first()?.takeIf { it > 0L }
+
+    suspend fun setActiveAccountId(accountId: Long?) {
+        context.dataStore.edit { prefs ->
+            if (accountId == null || accountId <= 0L) {
+                prefs.remove(KEY_ACTIVE_ACCOUNT_ID)
+            } else {
+                prefs[KEY_ACTIVE_ACCOUNT_ID] = accountId
+            }
+        }
+    }
+
     companion object {
+        private val KEY_ACTIVE_ACCOUNT_ID = longPreferencesKey("active_account_id")
         private val KEY_TELEGRAM_API_ID = intPreferencesKey("telegram_api_id")
         private val KEY_TELEGRAM_API_HASH = stringPreferencesKey("telegram_api_hash")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")

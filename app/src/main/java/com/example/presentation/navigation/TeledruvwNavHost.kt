@@ -445,6 +445,9 @@ fun TeledruvwNavHost(
                             onOpenFolder = { accountId, chatId ->
                                 navController.navigate(FolderDetailRoute(accountId, chatId))
                             },
+                            onOpenMediaViewer = { accId, cId, msgId ->
+                                navController.navigate(MediaViewerRoute(accId, cId, msgId))
+                            },
                             onNavigateToLogin = {
                                 navController.navigate(LoginPhoneRoute) {
                                     popUpTo(0) { inclusive = true }
@@ -456,8 +459,17 @@ fun TeledruvwNavHost(
                     composable<FolderDetailRoute> {
                         FolderDetailScreen(
                             onBack = { navController.popBackStack() },
-                            onOpenMediaViewer = { accId, cId, msgId ->
-                                navController.navigate(MediaViewerRoute(accId, cId, msgId))
+                            onOpenMediaViewer = { accId, cId, msgId, filterCategory, sortOption, query ->
+                                navController.navigate(
+                                    MediaViewerRoute(
+                                        accountId = accId,
+                                        chatId = cId,
+                                        messageId = msgId,
+                                        filterCategory = filterCategory,
+                                        sortOption = sortOption,
+                                        searchQuery = query
+                                    )
+                                )
                             }
                         )
                     }

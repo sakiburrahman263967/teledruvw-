@@ -123,7 +123,9 @@ dependencies {
   // WorkManager
   implementation(libs.androidx.work.runtime.ktx)
 
-  // Media3 ExoPlayer
+  // Media3 ExoPlayer & DataSource
+  implementation(libs.androidx.media3.common)
+  implementation(libs.androidx.media3.datasource)
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.ui)
 

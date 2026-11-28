@@ -53,6 +53,11 @@ class NetworkMonitor @Inject constructor(
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
+    fun isOnlineNow(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        return checkCurrentConnectivity(cm)
+    }
+
     private fun checkCurrentConnectivity(cm: ConnectivityManager): Boolean {
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false

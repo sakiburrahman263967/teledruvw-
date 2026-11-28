@@ -13,6 +13,11 @@ interface TransferRepository {
     suspend fun enqueueDownloadAll(accountId: Long, chatId: Long)
     suspend fun pauseTransfer(transferId: Long)
     suspend fun resumeTransfer(transferId: Long)
+    suspend fun pauseAllDownloads()
+    suspend fun resumeAllDownloads()
+    suspend fun reconcileDownloadsOnStartup(accountId: Long)
+    suspend fun resumeNetworkPausedDownloads()
+    suspend fun isDownloadActiveOrQueued(accountId: Long, fileId: Int): Boolean
     suspend fun cancelTransfer(transferId: Long)
     suspend fun retryTransfer(transferId: Long)
     suspend fun clearCompletedTransfers()

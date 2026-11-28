@@ -48,6 +48,7 @@ fun FavoritesScreen(
     viewModel: FavoritesViewModel = hiltViewModel()
 ) {
     val files by viewModel.starredFiles.collectAsStateWithLifecycle()
+    val activeTransfers by viewModel.activeTransfersByFileId.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     var contextFile by remember { mutableStateOf<CloudFile?>(null) }
 
@@ -82,7 +83,7 @@ fun FavoritesScreen(
                         style = MaterialTheme.typography.headlineMedium
                     )
                     Text(
-                        text = "${files.size} starred files across all folders & accounts",
+                        text = "${files.size} starred files in this account",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -115,7 +116,7 @@ fun FavoritesScreen(
                                         style = MaterialTheme.typography.titleLarge
                                     )
                                     Text(
-                                        text = "Long-press any file inside a folder and tap Add to Favorites for quick access.",
+                                        text = "Long-press any file or tap the Star in Media Viewer to add it to Favorites.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -128,10 +129,11 @@ fun FavoritesScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            items(files, key = { it.id }) { file ->
+                            items(files, key = { "${it.accountId}_${it.chatId}_${it.messageId}" }) { file ->
+                                val transfer = activeTransfers[file.fileId] ?: activeTransfers[file.messageId.toInt()]
                                 FileListItemCard(
                                     file = file,
-                                    activeTransfer = null,
+                                    activeTransfer = transfer,
                                     selected = false,
                                     onClick = {
                                         if (file.category == FileCategory.IMAGES || file.category == FileCategory.VIDEOS) {
@@ -153,10 +155,14 @@ fun FavoritesScreen(
     }
 
     contextFile?.let { file ->
+        val transfer = activeTransfers[file.fileId] ?: activeTransfers[file.messageId.toInt()]
         FileContextSheet(
             file = file,
+            activeTransfer = transfer,
             onToggleStar = { viewModel.toggleStar(file) },
             onDownload = { viewModel.downloadFile(file) },
+            onPauseTransfer = viewModel::pauseTransfer,
+            onResumeTransfer = viewModel::resumeTransfer,
             onSaveToDevice = { viewModel.saveToDevice(file) },
             onShare = { viewModel.shareFile(file) },
             onDelete = { viewModel.deleteFile(file) },

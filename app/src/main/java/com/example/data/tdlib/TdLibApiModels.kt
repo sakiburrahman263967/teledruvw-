@@ -62,6 +62,8 @@ data class TdFileInfo(
     val expectedSize: Long,
     val localPath: String?,
     val downloadedSize: Long,
+    val downloadOffset: Long = 0L,
+    val downloadedPrefixSize: Long = 0L,
     val isDownloadingActive: Boolean,
     val isDownloadingCompleted: Boolean,
     val uploadedSize: Long,

@@ -40,6 +40,7 @@ data class CloudFile(
     val isStarred: Boolean = false,
     val localPath: String? = null,
     val thumbnailPath: String? = null,
+    val thumbnailFileId: Int? = null,
     val state: FileTransferState = FileTransferState.REMOTE,
     val category: FileCategory = categorizeMimeAndName(mime, name),
     val folderName: String = ""
@@ -60,11 +61,15 @@ data class CloudFile(
                     lowerName.endsWithAny(".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic") ->
                     FileCategory.IMAGES
                 lowerMime.startsWith("video/") ||
-                    lowerName.endsWithAny(".mp4", ".mkv", ".mov", ".webm", ".avi") ->
+                    lowerName.endsWithAny(".mp4", ".mkv", ".mov", ".webm", ".3gp", ".ts", ".avi", ".flv", ".wmv") ->
                     FileCategory.VIDEOS
                 lowerMime.startsWith("audio/") ||
                     lowerName.endsWithAny(".mp3", ".ogg", ".flac", ".wav", ".m4a", ".aac") ->
                     FileCategory.AUDIO
+                lowerMime == "application/vnd.android.package-archive" ||
+                    lowerMime.contains("android.package-archive") ||
+                    lowerName.endsWithAny(".apk", ".xapk", ".apkm", ".apks") ->
+                    FileCategory.DOCUMENTS
                 lowerMime.contains("zip") ||
                     lowerMime.contains("rar") ||
                     lowerMime.contains("7z") ||
@@ -72,16 +77,13 @@ data class CloudFile(
                     lowerMime.contains("gzip") ||
                     lowerName.endsWithAny(".zip", ".rar", ".7z", ".tar", ".gz", ".bz2") ->
                     FileCategory.ARCHIVES
-                lowerMime == "application/vnd.android.package-archive" ||
-                    lowerMime.contains("android.package-archive") ||
-                    lowerMime.contains("pdf") ||
+                lowerMime.contains("pdf") ||
                     lowerMime.contains("word") ||
                     lowerMime.contains("document") ||
                     lowerMime.contains("sheet") ||
                     lowerMime.contains("presentation") ||
                     lowerMime.startsWith("text/") ||
                     lowerName.endsWithAny(
-                        ".apk", ".xapk", ".apkm", ".apks",
                         ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".md", ".csv"
                     ) ->
                     FileCategory.DOCUMENTS

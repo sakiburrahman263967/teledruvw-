@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.data.prefs.UserPreferencesDataStore
 import com.example.domain.model.AppPreferences
+import com.example.domain.model.AuthState
 import com.example.domain.repository.AccountRepository
 import com.example.domain.repository.FileRepository
 import com.example.domain.repository.TransferRepository
@@ -48,6 +50,7 @@ import com.example.presentation.ui.theme.LocalNeumorphicColors
 import com.example.presentation.ui.theme.TeledruvwTheme
 import com.example.util.BiometricHelper
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -63,8 +66,10 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        lifecycleScope.launch {
-            accountRepository.initializeActiveAccountSession()
+        if (accountRepository.authState.value == AuthState.Initializing) {
+            lifecycleScope.launch {
+                accountRepository.initializeActiveAccountSession()
+            }
         }
 
         val shortcutAction = intent?.action
@@ -76,10 +81,13 @@ class MainActivity : FragmentActivity() {
                 .collectAsStateWithLifecycle(initialValue = null)
             val activeTransfers by transferRepository.observeActiveCount()
                 .collectAsStateWithLifecycle(initialValue = 0)
-            val starredCount by fileRepository.observeStarredCount()
-                .collectAsStateWithLifecycle(initialValue = 0)
+            val starredCountFlow = remember(currentAccount?.id) {
+                val accId = currentAccount?.id ?: 0L
+                if (accId > 0L) fileRepository.observeStarredCount(accId) else flowOf(0)
+            }
+            val starredCount by starredCountFlow.collectAsStateWithLifecycle(initialValue = 0)
 
-            var biometricUnlocked by remember { mutableStateOf(false) }
+            var biometricUnlocked by rememberSaveable { mutableStateOf(false) }
             var biometricError by remember { mutableStateOf<String?>(null) }
 
             val notificationPermLauncher = rememberLauncherForActivityResult(

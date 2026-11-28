@@ -28,8 +28,15 @@ class FileExportHelper @Inject constructor(
             "${context.packageName}.fileprovider",
             file
         )
+        val resolvedMime = when {
+            file.name.endsWith(".apk", ignoreCase = true) ||
+                mime.contains("android.package-archive", ignoreCase = true) ->
+                "application/vnd.android.package-archive"
+            mime.isNotBlank() -> mime
+            else -> "*/*"
+        }
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, mime.ifBlank { "*/*" })
+            setDataAndType(uri, resolvedMime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(Intent.createChooser(intent, "Open with").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

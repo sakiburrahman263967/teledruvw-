@@ -1,8 +1,10 @@
 package com.example.data.repo
 
 import android.content.Context
+import com.example.data.db.dao.FavoriteDao
 import com.example.data.db.dao.FileDao
 import com.example.data.db.dao.FolderDao
+import com.example.data.db.entity.FavoriteEntity
 import com.example.data.tdlib.TdLibManager
 import com.example.domain.model.CloudFile
 import com.example.domain.repository.FileRepository
@@ -21,25 +23,51 @@ class FileRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val fileDao: FileDao,
     private val folderDao: FolderDao,
+    private val favoriteDao: FavoriteDao,
     private val tdLibManager: TdLibManager
 ) : FileRepository {
 
     override fun observeFilesInFolder(accountId: Long, chatId: Long): Flow<List<CloudFile>> =
         combine(
             fileDao.observeByFolder(accountId, chatId),
-            folderDao.observeFolder(accountId, chatId)
-        ) { files, folder ->
+            folderDao.observeFolder(accountId, chatId),
+            favoriteDao.observeStarredMessageIdsInFolder(accountId, chatId)
+        ) { files, folder, starredIds ->
             val folderName = folder?.name.orEmpty()
-            files.map { it.toDomain(folderName) }
+            val starredSet = starredIds.toHashSet()
+            files.map { it.toDomain(folderName = folderName, starredOverride = starredSet.contains(it.messageId)) }
         }
 
-    override fun observeStarredFiles(): Flow<List<CloudFile>> =
-        fileDao.observeStarred().map { list -> list.map { it.toDomain() } }
+    override fun observeStarredFiles(accountId: Long): Flow<List<CloudFile>> =
+        combine(
+            favoriteDao.observeByAccount(accountId),
+            fileDao.observeByAccount(accountId),
+            folderDao.observeByAccount(accountId, includeArchived = true)
+        ) { favorites, files, folders ->
+            val fileByMsg = files.associateBy { it.chatId to it.messageId }
+            val folderNames = folders.associate { it.chatId to it.name }
+            favorites.map { fav ->
+                fav.toDomain(
+                    liveFile = fileByMsg[fav.chatId to fav.messageId],
+                    folderName = folderNames[fav.chatId].orEmpty()
+                )
+            }
+        }
 
-    override fun observeStarredCount(): Flow<Int> = fileDao.observeStarredCount()
+    override fun observeStarredCount(accountId: Long): Flow<Int> =
+        favoriteDao.observeCountByAccount(accountId)
 
     override fun searchGlobalFiles(query: String): Flow<List<CloudFile>> =
-        fileDao.searchGlobal(query.trim()).map { list -> list.map { it.toDomain() } }
+        combine(
+            fileDao.searchGlobal(query.trim()),
+            favoriteDao.observeAll()
+        ) { files, favorites ->
+            val favKeys = favorites.map { Triple(it.accountId, it.chatId, it.messageId) }.toHashSet()
+            files.map { entity ->
+                val isFav = favKeys.contains(Triple(entity.accountId, entity.chatId, entity.messageId))
+                entity.toDomain(starredOverride = isFav)
+            }
+        }
 
     override suspend fun loadMoreHistory(
         accountId: Long,
@@ -81,7 +109,29 @@ class FileRepositoryImpl @Inject constructor(
         }
 
     override suspend fun toggleStar(file: CloudFile) {
-        fileDao.setStarred(file.id, !file.isStarred)
+        val currentlyFav = favoriteDao.isFavorite(file.accountId, file.chatId, file.messageId)
+        val nextFav = !currentlyFav
+        if (nextFav) {
+            favoriteDao.upsert(
+                FavoriteEntity(
+                    accountId = file.accountId,
+                    chatId = file.chatId,
+                    messageId = file.messageId,
+                    fileId = file.fileId,
+                    name = file.name,
+                    mime = file.mime,
+                    category = file.category.name,
+                    size = file.size,
+                    date = file.date,
+                    thumbnailFileId = file.thumbnailFileId,
+                    thumbnailPath = file.thumbnailPath,
+                    localPath = file.localPath
+                )
+            )
+        } else {
+            favoriteDao.delete(file.accountId, file.chatId, file.messageId)
+        }
+        fileDao.setStarredByMessage(file.accountId, file.chatId, file.messageId, nextFav)
     }
 
     override suspend fun deleteFiles(accountId: Long, chatId: Long, messageIds: List<Long>): Result<Unit> =
@@ -90,6 +140,7 @@ class FileRepositoryImpl @Inject constructor(
             if (realIds.isNotEmpty()) {
                 tdLibManager.deleteMessages(accountId, chatId, realIds)
             }
+            favoriteDao.deleteMessages(accountId, chatId, messageIds)
             fileDao.deleteMessages(accountId, chatId, messageIds)
             tdLibManager.recomputeFolderStats(accountId, chatId, 0L)
         }

@@ -26,9 +26,10 @@ data class FileEntity(
     val isStarred: Boolean = false,
     val localPath: String? = null,
     val thumbnailPath: String? = null,
+    val thumbnailFileId: Int? = null,
     val state: String = FileTransferState.REMOTE.name
 ) {
-    fun toDomain(folderName: String = "") = CloudFile(
+    fun toDomain(folderName: String = "", starredOverride: Boolean? = null) = CloudFile(
         id = id,
         accountId = accountId,
         chatId = chatId,
@@ -38,9 +39,10 @@ data class FileEntity(
         mime = mime,
         size = size,
         date = date,
-        isStarred = isStarred,
+        isStarred = starredOverride ?: isStarred,
         localPath = localPath,
         thumbnailPath = thumbnailPath,
+        thumbnailFileId = thumbnailFileId,
         state = runCatching { FileTransferState.valueOf(state) }.getOrDefault(FileTransferState.REMOTE),
         folderName = folderName
     )

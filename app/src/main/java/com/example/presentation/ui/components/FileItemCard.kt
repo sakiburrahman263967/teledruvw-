@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Download
@@ -41,6 +40,7 @@ import com.example.domain.model.CloudFile
 import com.example.domain.model.FileCategory
 import com.example.domain.model.FileTransferState
 import com.example.domain.model.TransferItem
+import com.example.domain.model.TransferState
 import com.example.presentation.ui.theme.LocalNeumorphicColors
 import com.example.presentation.ui.theme.TeledruvwPalette
 import com.example.util.Formatters
@@ -141,14 +141,15 @@ fun FileGridItemCard(
             if (activeTransfer != null || file.state == FileTransferState.DOWNLOADING) {
                 Spacer(modifier = Modifier.height(6.dp))
                 val progress = activeTransfer?.progress
-                if (progress != null && progress > 0f) {
+                val isPaused = activeTransfer?.state == TransferState.PAUSED
+                if (progress != null && (progress > 0f || isPaused)) {
                     LinearProgressIndicator(
                         progress = { progress.coerceIn(0f, 1f) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(4.dp)
                             .clip(RoundedCornerShape(2.dp)),
-                        color = neu.waterPrimary
+                        color = if (isPaused) TeledruvwPalette.WarningAmber else neu.waterPrimary
                     )
                 } else {
                     LinearProgressIndicator(
@@ -160,13 +161,13 @@ fun FileGridItemCard(
                     )
                 }
                 Text(
-                    text = if (progress != null && progress > 0f) {
-                        "Downloading ${(progress * 100).toInt()}%"
-                    } else {
-                        "Queued for download..."
+                    text = when {
+                        isPaused -> "Paused • ${((progress ?: 0f) * 100).toInt()}%"
+                        progress != null && progress > 0f -> "Downloading ${(progress * 100).toInt()}%"
+                        else -> "Queued for download..."
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = neu.waterPrimary
+                    color = if (isPaused) TeledruvwPalette.WarningAmber else neu.waterPrimary
                 )
             }
         }
@@ -241,14 +242,15 @@ fun FileListItemCard(
                 if (activeTransfer != null || file.state == FileTransferState.DOWNLOADING) {
                     Spacer(modifier = Modifier.height(6.dp))
                     val progress = activeTransfer?.progress
-                    if (progress != null && progress > 0f) {
+                    val isPaused = activeTransfer?.state == TransferState.PAUSED
+                    if (progress != null && (progress > 0f || isPaused)) {
                         LinearProgressIndicator(
                             progress = { progress.coerceIn(0f, 1f) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(4.dp)
                                 .clip(RoundedCornerShape(2.dp)),
-                            color = neu.waterPrimary
+                            color = if (isPaused) TeledruvwPalette.WarningAmber else neu.waterPrimary
                         )
                     } else {
                         LinearProgressIndicator(
@@ -261,13 +263,14 @@ fun FileListItemCard(
                     }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (progress != null && progress > 0f) {
-                            "${(progress * 100).toInt()}% • ${Formatters.formatBytes(activeTransfer.bytesDone)} / ${Formatters.formatBytes(activeTransfer.bytesTotal)}"
-                        } else {
-                            "Starting download..."
+                        text = when {
+                            isPaused -> "Paused • ${((progress ?: 0f) * 100).toInt()}% • ${Formatters.formatBytes(activeTransfer?.bytesDone ?: 0L)} / ${Formatters.formatBytes(activeTransfer?.bytesTotal ?: file.size)}"
+                            progress != null && progress > 0f ->
+                                "${(progress * 100).toInt()}% • ${Formatters.formatBytes(activeTransfer.bytesDone)} / ${Formatters.formatBytes(activeTransfer.bytesTotal)}"
+                            else -> "Starting download..."
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = neu.waterPrimary
+                        color = if (isPaused) TeledruvwPalette.WarningAmber else neu.waterPrimary
                     )
                 }
             }
@@ -325,118 +328,5 @@ private fun FileThumbnailContent(file: CloudFile) {
             tint = neu.waterPrimary,
             modifier = Modifier.size(26.dp)
         )
-    }
-}
-
-@Composable
-fun ApkQuickCard(
-    file: CloudFile,
-    activeTransfer: TransferItem?,
-    selected: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val neu = LocalNeumorphicColors.current
-    NeumorphicCard(
-        modifier = modifier
-            .width(196.dp)
-            .testTag("apk_quick_card_${file.messageId}"),
-        cornerRadius = 18.dp,
-        selected = selected,
-        onClick = onClick,
-        onLongClick = onLongClick,
-        contentPadding = PaddingValues(12.dp)
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(TeledruvwPalette.SuccessTeal.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Android,
-                        contentDescription = "APK Package",
-                        tint = TeledruvwPalette.SuccessTeal,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                when {
-                    selected -> Icon(
-                        imageVector = Icons.Filled.CheckCircle,
-                        contentDescription = "Selected",
-                        tint = neu.waterPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    file.state == FileTransferState.DOWNLOADED -> Icon(
-                        imageVector = Icons.Filled.CloudDone,
-                        contentDescription = "Ready to install",
-                        tint = TeledruvwPalette.SuccessTeal,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    else -> Icon(
-                        imageVector = Icons.Filled.Download,
-                        contentDescription = "Download APK",
-                        tint = neu.waterPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = file.name,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(2.dp))
-
-            Text(
-                text = if (file.state == FileTransferState.DOWNLOADED) {
-                    "${Formatters.formatBytes(file.size)} • Tap to open"
-                } else {
-                    "${Formatters.formatBytes(file.size)} • Tap to download"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            if (activeTransfer != null || file.state == FileTransferState.DOWNLOADING) {
-                Spacer(modifier = Modifier.height(6.dp))
-                val progress = activeTransfer?.progress
-                if (progress != null && progress > 0f) {
-                    LinearProgressIndicator(
-                        progress = { progress.coerceIn(0f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp)),
-                        color = TeledruvwPalette.SuccessTeal
-                    )
-                } else {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp)),
-                        color = TeledruvwPalette.SuccessTeal
-                    )
-                }
-            }
-        }
     }
 }

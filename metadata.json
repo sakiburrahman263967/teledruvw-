@@ -2,5 +2,7 @@
   "name": "Teledruvw",
   "description": "Personal cloud storage app built on Telegram with neumorphic water-inspired UI, multi-account vaults, background transfers, and encrypted caching.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

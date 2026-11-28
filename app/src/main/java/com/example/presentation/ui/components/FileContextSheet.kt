@@ -8,6 +8,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
@@ -24,9 +26,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.CloudFile
 import com.example.domain.model.FileTransferState
+import com.example.domain.model.TransferItem
+import com.example.domain.model.TransferState
 import com.example.presentation.ui.theme.LocalNeumorphicColors
 import com.example.presentation.ui.theme.TeledruvwPalette
 import com.example.util.Formatters
@@ -35,8 +40,11 @@ import com.example.util.Formatters
 @Composable
 fun FileContextSheet(
     file: CloudFile,
+    activeTransfer: TransferItem? = null,
     onToggleStar: () -> Unit,
     onDownload: () -> Unit,
+    onPauseTransfer: ((Long) -> Unit)? = null,
+    onResumeTransfer: ((Long) -> Unit)? = null,
     onSaveToDevice: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
@@ -53,6 +61,7 @@ fun FileContextSheet(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Name: ${file.name}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Category: ${file.category.label}", style = MaterialTheme.typography.bodyMedium)
                     Text("Size: ${Formatters.formatBytes(file.size)}", style = MaterialTheme.typography.bodyMedium)
                     Text("MIME: ${file.mime}", style = MaterialTheme.typography.bodyMedium)
                     Text("Date: ${Formatters.formatDateTime(file.date)}", style = MaterialTheme.typography.bodyMedium)
@@ -91,17 +100,43 @@ fun FileContextSheet(
                 onClick = {
                     onToggleStar()
                     onDismiss()
-                }
+                },
+                modifier = Modifier.testTag("context_toggle_favorite")
             )
-            ActionRowCard(
-                icon = Icons.Filled.Download,
-                label = if (file.state == FileTransferState.DOWNLOADED) "Re-download File" else "Download File",
-                tint = neu.waterPrimary,
-                onClick = {
-                    onDownload()
-                    onDismiss()
-                }
-            )
+            if (activeTransfer != null && activeTransfer.state == TransferState.RUNNING && onPauseTransfer != null) {
+                ActionRowCard(
+                    icon = Icons.Filled.Pause,
+                    label = "Pause Download (${(activeTransfer.progress * 100).toInt()}%)",
+                    tint = TeledruvwPalette.WarningAmber,
+                    onClick = {
+                        onPauseTransfer(activeTransfer.id)
+                        onDismiss()
+                    },
+                    modifier = Modifier.testTag("context_pause_download")
+                )
+            } else if (activeTransfer != null && activeTransfer.state == TransferState.PAUSED && onResumeTransfer != null) {
+                ActionRowCard(
+                    icon = Icons.Filled.PlayArrow,
+                    label = "Resume Download (${(activeTransfer.progress * 100).toInt()}%)",
+                    tint = neu.waterPrimary,
+                    onClick = {
+                        onResumeTransfer(activeTransfer.id)
+                        onDismiss()
+                    },
+                    modifier = Modifier.testTag("context_resume_download")
+                )
+            } else {
+                ActionRowCard(
+                    icon = Icons.Filled.Download,
+                    label = if (file.state == FileTransferState.DOWNLOADED) "Re-download File" else "Download File",
+                    tint = neu.waterPrimary,
+                    onClick = {
+                        onDownload()
+                        onDismiss()
+                    },
+                    modifier = Modifier.testTag("context_download_file")
+                )
+            }
             if (file.state == FileTransferState.DOWNLOADED && !file.localPath.isNullOrBlank()) {
                 ActionRowCard(
                     icon = Icons.Filled.SaveAlt,

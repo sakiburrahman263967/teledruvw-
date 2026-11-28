@@ -64,10 +64,13 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.CloudFile
+import com.example.domain.model.FileCategory
+import com.example.domain.model.FileTransferState
 import com.example.domain.model.Folder
 import com.example.presentation.settings.StorageStatsDialog
 import com.example.presentation.ui.components.AccountSwitcherSheet
 import com.example.presentation.ui.components.CreateFolderDialog
+import com.example.presentation.ui.components.FileContextSheet
 import com.example.presentation.ui.components.FileListItemCard
 import com.example.presentation.ui.components.FolderActionsSheet
 import com.example.presentation.ui.components.FolderCard
@@ -83,12 +86,14 @@ import com.example.presentation.ui.theme.TeledruvwPalette
 fun HomeScreen(
     openCreateDialogImmediately: Boolean = false,
     onOpenFolder: (accountId: Long, chatId: Long) -> Unit,
+    onOpenMediaViewer: (accountId: Long, chatId: Long, messageId: Long) -> Unit,
     onNavigateToLogin: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val neu = LocalNeumorphicColors.current
     val folders by viewModel.folders.collectAsStateWithLifecycle()
     val globalFiles by viewModel.globalSearchFiles.collectAsStateWithLifecycle()
+    val activeTransfers by viewModel.activeTransfersByFileId.collectAsStateWithLifecycle()
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val currentAccount by viewModel.currentAccount.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
@@ -104,6 +109,7 @@ fun HomeScreen(
     }
     var showAccountSwitcher by remember { mutableStateOf(false) }
     var actionTargetFolder by remember { mutableStateOf<Folder?>(null) }
+    var contextFile by remember { mutableStateOf<CloudFile?>(null) }
     var showRemoveConfirmDialog by remember { mutableStateOf(false) }
 
     val inSelectionMode = selectedFolderIds.isNotEmpty()
@@ -355,12 +361,21 @@ fun HomeScreen(
                                         key = { "global_${it.id}" },
                                         span = { GridItemSpan(maxLineSpan) }
                                     ) { file: CloudFile ->
+                                        val transfer = activeTransfers[file.fileId] ?: activeTransfers[file.messageId.toInt()]
                                         FileListItemCard(
                                             file = file,
-                                            activeTransfer = null,
+                                            activeTransfer = transfer,
                                             selected = false,
-                                            onClick = { onOpenFolder(file.accountId, file.chatId) },
-                                            onLongClick = { onOpenFolder(file.accountId, file.chatId) }
+                                            onClick = {
+                                                if (file.category == FileCategory.IMAGES || file.category == FileCategory.VIDEOS) {
+                                                    onOpenMediaViewer(file.accountId, file.chatId, file.messageId)
+                                                } else if (file.state == FileTransferState.DOWNLOADED && !file.localPath.isNullOrBlank()) {
+                                                    viewModel.openExternalFile(file)
+                                                } else {
+                                                    onOpenFolder(file.accountId, file.chatId)
+                                                }
+                                            },
+                                            onLongClick = { contextFile = file }
                                         )
                                     }
                                 }
@@ -514,6 +529,22 @@ fun HomeScreen(
         StorageStatsDialog(
             stats = stats,
             onDismiss = viewModel::dismissStorageStats
+        )
+    }
+
+    contextFile?.let { file ->
+        val transfer = activeTransfers[file.fileId] ?: activeTransfers[file.messageId.toInt()]
+        FileContextSheet(
+            file = file,
+            activeTransfer = transfer,
+            onToggleStar = { viewModel.toggleStarFile(file) },
+            onDownload = { viewModel.downloadSearchFile(file) },
+            onPauseTransfer = viewModel::pauseTransfer,
+            onResumeTransfer = viewModel::resumeTransfer,
+            onSaveToDevice = { viewModel.saveFileToDevice(file) },
+            onShare = { viewModel.shareSearchFile(file) },
+            onDelete = { viewModel.deleteSearchFile(file) },
+            onDismiss = { contextFile = null }
         )
     }
 }

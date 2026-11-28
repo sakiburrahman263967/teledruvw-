@@ -76,6 +76,20 @@ class TransfersViewModel @Inject constructor(
         viewModelScope.launch { transferRepository.resumeTransfer(id) }
     }
 
+    fun pauseAll() {
+        viewModelScope.launch {
+            transferRepository.pauseAllDownloads()
+            _statusMessage.value = "Paused active downloads (progress saved)"
+        }
+    }
+
+    fun resumeAll() {
+        viewModelScope.launch {
+            transferRepository.resumeAllDownloads()
+            _statusMessage.value = "Resumed paused downloads"
+        }
+    }
+
     fun cancel(id: Long) {
         viewModelScope.launch { transferRepository.cancelTransfer(id) }
     }

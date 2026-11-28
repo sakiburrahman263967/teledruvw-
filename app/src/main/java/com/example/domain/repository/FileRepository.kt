@@ -5,8 +5,8 @@ import kotlinx.coroutines.flow.Flow
 
 interface FileRepository {
     fun observeFilesInFolder(accountId: Long, chatId: Long): Flow<List<CloudFile>>
-    fun observeStarredFiles(): Flow<List<CloudFile>>
-    fun observeStarredCount(): Flow<Int>
+    fun observeStarredFiles(accountId: Long): Flow<List<CloudFile>>
+    fun observeStarredCount(accountId: Long): Flow<Int>
     fun searchGlobalFiles(query: String): Flow<List<CloudFile>>
     suspend fun loadMoreHistory(
         accountId: Long,

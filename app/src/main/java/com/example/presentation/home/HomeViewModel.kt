@@ -2,14 +2,19 @@ package com.example.presentation.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.prefs.UserPreferencesDataStore
 import com.example.domain.model.Account
 import com.example.domain.model.CloudFile
 import com.example.domain.model.Folder
 import com.example.domain.model.FolderType
 import com.example.domain.model.StorageStats
+import com.example.domain.model.TransferItem
+import com.example.domain.model.TransferState
 import com.example.domain.repository.AccountRepository
 import com.example.domain.repository.FileRepository
 import com.example.domain.repository.FolderRepository
+import com.example.domain.repository.TransferRepository
+import com.example.util.FileExportHelper
 import com.example.util.NetworkMonitor
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -18,8 +23,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -30,6 +37,9 @@ class HomeViewModel @Inject constructor(
     private val accountRepository: AccountRepository,
     private val folderRepository: FolderRepository,
     private val fileRepository: FileRepository,
+    private val transferRepository: TransferRepository,
+    private val prefs: UserPreferencesDataStore,
+    private val fileExportHelper: FileExportHelper,
     networkMonitor: NetworkMonitor
 ) : ViewModel() {
 
@@ -81,6 +91,66 @@ class HomeViewModel @Inject constructor(
             if (query.trim().length < 2) flowOf(emptyList()) else fileRepository.searchGlobalFiles(query)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val activeTransfersByFileId: StateFlow<Map<Int, TransferItem>> =
+        transferRepository.observeTransfers()
+            .map { transfers ->
+                transfers.filter {
+                    it.state == TransferState.RUNNING ||
+                        it.state == TransferState.QUEUED ||
+                        it.state == TransferState.PAUSED
+                }.associateBy { if (it.fileId != 0) it.fileId else it.messageId.toInt() }
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    fun toggleStarFile(file: CloudFile) {
+        viewModelScope.launch { fileRepository.toggleStar(file) }
+    }
+
+    fun downloadSearchFile(file: CloudFile) {
+        viewModelScope.launch {
+            transferRepository.enqueueDownload(file)
+            _statusMessage.value = "Queued \"${file.name}\" for download"
+        }
+    }
+
+    fun pauseTransfer(transferId: Long) {
+        viewModelScope.launch { transferRepository.pauseTransfer(transferId) }
+    }
+
+    fun resumeTransfer(transferId: Long) {
+        viewModelScope.launch { transferRepository.resumeTransfer(transferId) }
+    }
+
+    fun saveFileToDevice(file: CloudFile) {
+        val path = file.localPath ?: return
+        viewModelScope.launch {
+            val treeUri = prefs.preferences.first().customDownloadTreeUri
+            fileExportHelper.saveToDevice(path, file.name, file.mime, treeUri)
+                .onSuccess { _statusMessage.value = "Saved \"${file.name}\" to Downloads" }
+                .onFailure { _statusMessage.value = it.message ?: "Save failed" }
+        }
+    }
+
+    fun shareSearchFile(file: CloudFile) {
+        val path = file.localPath ?: return
+        fileExportHelper.shareFile(path, file.mime, file.name)
+            .onFailure { _statusMessage.value = it.message ?: "Share failed" }
+    }
+
+    fun openExternalFile(file: CloudFile) {
+        val path = file.localPath ?: return
+        fileExportHelper.openWithExternalApp(path, file.mime)
+            .onFailure { _statusMessage.value = "No app found to open ${file.name}" }
+    }
+
+    fun deleteSearchFile(file: CloudFile) {
+        viewModelScope.launch {
+            fileRepository.deleteFiles(file.accountId, file.chatId, listOf(file.messageId))
+                .onSuccess { _statusMessage.value = "Deleted \"${file.name}\"" }
+                .onFailure { _statusMessage.value = it.message ?: "Delete failed" }
+        }
+    }
 
     fun onSearchQueryChange(query: String) {
         _searchQuery.value = query
