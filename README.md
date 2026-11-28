@@ -11,48 +11,63 @@
 
 Get the latest APK from the [**Releases page**](https://github.com/sakiburrahman263967/teledruvw-/releases) and install it on your Android phone. No computer needed.
 
+> 💡 **Tip:** grab **app-release.apk** — the R8-minified release build. Just ~44 MB, down from ~115 MB.
+
 ## ✨ What is Teledruvw?
 
 Teledruvw turns your personal Telegram account into a cloud drive. Your groups, channels and Saved Messages become folders — your photos, videos, documents and APKs live there, organised and searchable, with a calm water-inspired design.
 
-## 🌟 Features
+## 🌟 Main Features
 
-### Beautiful by design
+### 📱 1. Core System & Accounts
 
-- Neumorphic Material 3 design with a live animated water-wave background
-- Light, Dark and System themes, plus a Reduce Motion mode to save battery
-- Ripple touch feedback on every tap
+- ☁️ **Telegram as Cloud Drive** — use your own Telegram groups, channels and Saved Messages as cloud storage.
+- 👥 **Multi-Account Support** — add multiple Telegram accounts and switch between them in seconds.
+- 🔑 **In-App API Setup** — enter your own `api_id` and `api_hash` when you first open the app. No hardcoded keys, ever.
+- 🔐 **Full Login Flow** — phone number, OTP code and 2FA password, all supported.
 
-### Your files, your folders
+### 🎨 2. Design & UI/UX
 
-- Telegram groups, channels and Saved Messages become folders, synced in real time
-- Create new private groups or channels as folders, right from the Home screen
-- List and Grid views, global search, filters by file type, sort by date / name / size, multi-select
+- 💧 **Neumorphism + Water Theme** — soft 3D neumorphic cards with a live animated water-wave background.
+- 🌗 **Dark & Light Mode** — System, Light and Dark — three themes to match your mood.
+- 🔋 **Reduce Motion** — turn off the water animation to save battery.
 
-### Watch, listen and read inside the app
+### 📁 3. Folders & File Management
 
-- Full-screen image viewer with pinch-to-zoom
-- Built-in video player (Media3 ExoPlayer)
-- APKs, PDFs, ZIPs and documents with on-tap download progress
+- 🔄 **Real-Time Sync** — every group you are in shows up automatically as a folder.
+- 🖼️ **Folder Thumbnails** — the latest photo inside a group becomes the folder cover.
+- ✅ **Multi-Select Folders** — long-press to select multiple folders and archive or leave them together.
+- ➕ **Create Folders** — create new private groups or channels (folders) right from the app.
 
-### Transfers that don't stop
+### 📄 4. File Browsing & Viewer
 
-- Background uploads and downloads that survive the app being closed
-- Parallel transfers — 1 to 5 at a time (default 3)
-- Auto-download per category, and Wi-Fi-only mode to save mobile data
+- 📦 **Dedicated APK Section** — APK files appear in their own section at the top of a folder.
+- 👉 **Swipeable Media Viewer** — tap any photo or video to open it full screen, then swipe left and right through them all.
+- 🔍 **Filters & Sort** — filter by Images, Videos, Audio, Documents or Archives; sort by name, size or date.
+- 🔲 **List & Grid View** — view your files as a list or as a grid.
 
-### Private and secure
+### 📷 5. Camera & Media
 
-- Your `api_id` and `api_hash` are entered inside the app and stored only on your device — never in the app or in this repo
-- Biometric app lock (fingerprint / face unlock)
-- Encrypted local database (SQLCipher, key protected by Android KeyStore)
+- 📸 **Center Camera Button** — a camera button right in the middle of the bottom navigation bar.
+- ☁️ **Zero Local Storage** — photos and videos taken with the camera upload straight to Telegram. No gallery space used — cache files are auto-deleted.
 
-### And more
+### ⬆️⬇️ 6. Transfers (Download & Upload)
 
-- Multi-account support — add, switch or remove Telegram accounts
-- Favourites and offline access to cached files
-- Storage and cache manager with one-tap clear
-- Home screen widget and app shortcuts for Transfers and New Folder
+- 🚀 **Parallel Downloads** — download 1 to 5 files at the same time for faster transfers.
+- 🌙 **Background Transfers** — uploads and downloads keep running in the background via WorkManager, even if the app is closed.
+- 📴 **Auto-Download Off** — auto-download is off by default, so your mobile data is safe.
+- 📶 **Wi-Fi Only Mode** — downloads happen on Wi-Fi only. No mobile data used.
+
+### 🔒 7. Security & Storage
+
+- 👆 **Biometric App Lock** — fingerprint or face unlock for the app.
+- 🛡️ **SQLCipher Encryption** — the local database is encrypted, so your data stays private even if the phone is compromised.
+- 🧹 **Cache Management** — check cache usage and clear it in one tap.
+
+### ⚡ 8. Performance & Optimization
+
+- 🪶 **Ultra-Lightweight APK** — R8 minification plus arm64 and armv7-only support shrink the app from ~115 MB to just ~44 MB.
+- 🤖 **Android 13 Ready** — built for modern Android with the new permission system and R8 minification, fully stable.
 
 ## 🚀 Get started in 2 minutes
 
@@ -78,11 +93,14 @@ Teledruvw turns your personal Telegram account into a cloud drive. Your groups, 
 # Build the Debug APK
 gradle :app:assembleDebug
 
+# Build the R8-minified Release APK
+gradle :app:assembleRelease
+
 # Run unit tests
 gradle :app:testDebugUnitTest
 ```
 
-No API keys or `.env` files are needed at build time. Every push to `main` also builds the APK automatically with GitHub Actions and publishes it to [Releases](https://github.com/sakiburrahman263967/teledruvw-/releases).
+No API keys or `.env` files are needed at build time. Every push to `main` also builds the APKs automatically with GitHub Actions and publishes them to [Releases](https://github.com/sakiburrahman263967/teledruvw-/releases).
 
 ## ⚠️ Personal use only
 
