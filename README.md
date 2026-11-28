@@ -13,6 +13,14 @@ Get the latest APK from the [**Releases page**](https://github.com/sakiburrahman
 
 > 💡 **Tip:** grab **app-release.apk** — the R8-minified release build. Just ~44 MB, down from ~115 MB.
 
+## ♾️ Unlimited Storage — No Limits, No Subscription
+
+> # Store as much as you want.
+>
+> **🚫 No storage caps. 🚫 No subscriptions. 🚫 No premium plans. 🚫 No ads.**
+>
+> Your Telegram account **is** your drive — photos, videos, documents, APKs, everything. Teledruvw just makes it beautiful, fast and organised.
+
 ## ✨ What is Teledruvw?
 
 Teledruvw turns your personal Telegram account into a cloud drive. Your groups, channels and Saved Messages become folders — your photos, videos, documents and APKs live there, organised and searchable, with a calm water-inspired design.
@@ -21,7 +29,7 @@ Teledruvw turns your personal Telegram account into a cloud drive. Your groups, 
 
 ### 📱 1. Core System & Accounts
 
-- ☁️ **Telegram as Cloud Drive** — use your own Telegram groups, channels and Saved Messages as cloud storage.
+- ☁️ **Telegram as Cloud Drive — Unlimited Storage** — use your own Telegram groups, channels and Saved Messages as cloud storage. No storage limits, no subscriptions.
 - 👥 **Multi-Account Support** — add multiple Telegram accounts and switch between them in seconds.
 - 🔑 **In-App API Setup** — enter your own `api_id` and `api_hash` when you first open the app. No hardcoded keys, ever.
 - 🔐 **Full Login Flow** — phone number, OTP code and 2FA password, all supported.
