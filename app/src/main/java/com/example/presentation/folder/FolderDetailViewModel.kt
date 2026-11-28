@@ -79,6 +79,15 @@ class FolderDetailViewModel @Inject constructor(
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
+    val apkFiles: StateFlow<List<CloudFile>> = combine(
+        fileRepository.observeFilesInFolder(accountId, chatId),
+        _searchQuery
+    ) { allFiles, query ->
+        allFiles.filter { file ->
+            file.isApk && (query.isBlank() || file.name.contains(query.trim(), ignoreCase = true))
+        }.sortedByDescending { it.date }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val files: StateFlow<List<CloudFile>> = combine(
         fileRepository.observeFilesInFolder(accountId, chatId),
         _selectedCategory,

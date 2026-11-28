@@ -1,13 +1,19 @@
 package com.example.presentation.navigation
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapVert
@@ -18,7 +24,6 @@ import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -26,12 +31,25 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -43,6 +61,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.domain.model.Account
 import com.example.domain.model.AuthState
+import com.example.presentation.camera.CameraCaptureSheet
 import com.example.presentation.favorites.FavoritesScreen
 import com.example.presentation.folder.FolderDetailScreen
 import com.example.presentation.home.HomeScreen
@@ -54,8 +73,9 @@ import com.example.presentation.settings.SettingsScreen
 import com.example.presentation.splash.SplashScreen
 import com.example.presentation.transfers.TransfersScreen
 import com.example.presentation.ui.theme.LocalNeumorphicColors
-import com.example.presentation.viewer.ImageViewerScreen
+import com.example.presentation.viewer.MediaViewerScreen
 import com.example.presentation.viewer.VideoPlayerScreen
+import kotlinx.coroutines.launch
 
 private data class BottomNavTab(
     val label: String,
@@ -78,8 +98,11 @@ fun TeledruvwNavHost(
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDest = backStackEntry?.destination
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showCameraCaptureSheet by remember { mutableStateOf(false) }
 
-    val tabs = listOf(
+    val leftTabs = listOf(
         BottomNavTab(
             label = "Home",
             selectedIcon = Icons.Filled.Folder,
@@ -94,7 +117,10 @@ fun TeledruvwNavHost(
             route = TransfersRoute,
             testTag = "nav_tab_transfers",
             badgeCount = activeTransferCount
-        ),
+        )
+    )
+
+    val rightTabs = listOf(
         BottomNavTab(
             label = "Favorites",
             selectedIcon = Icons.Filled.Star,
@@ -111,6 +137,8 @@ fun TeledruvwNavHost(
             testTag = "nav_tab_settings"
         )
     )
+
+    val allTabs = leftTabs + rightTabs
 
     val showTopLevelNav = currentDest?.let { dest ->
         dest.hasRoute<HomeRoute>() ||
@@ -129,28 +157,97 @@ fun TeledruvwNavHost(
         }
     }
 
+    val isTabSelected: (BottomNavTab) -> Boolean = { tab ->
+        currentDest?.hierarchy?.any {
+            when (tab.route) {
+                is HomeRoute -> it.hasRoute<HomeRoute>()
+                TransfersRoute -> it.hasRoute<TransfersRoute>()
+                FavoritesRoute -> it.hasRoute<FavoritesRoute>()
+                SettingsRoute -> it.hasRoute<SettingsRoute>()
+                else -> false
+            }
+        } ?: false
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
 
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (showTopLevelNav && !useRail) {
                     NavigationBar(
                         containerColor = neu.surfaceElevated,
                         windowInsets = WindowInsets.navigationBars
                     ) {
-                        tabs.forEach { tab ->
-                            val selected = currentDest?.hierarchy?.any {
-                                when (tab.route) {
-                                    is HomeRoute -> it.hasRoute<HomeRoute>()
-                                    TransfersRoute -> it.hasRoute<TransfersRoute>()
-                                    FavoritesRoute -> it.hasRoute<FavoritesRoute>()
-                                    SettingsRoute -> it.hasRoute<SettingsRoute>()
-                                    else -> false
-                                }
-                            } ?: false
+                        leftTabs.forEach { tab ->
+                            val selected = isTabSelected(tab)
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateToTab(tab.route) },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (tab.badgeCount > 0) {
+                                                Badge(containerColor = neu.waterPrimary) {
+                                                    Text(tab.badgeCount.toString())
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label
+                                        )
+                                    }
+                                },
+                                label = { Text(tab.label) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = neu.waterPrimary,
+                                    selectedTextColor = neu.waterPrimary,
+                                    indicatorColor = neu.waterPrimary.copy(alpha = 0.14f)
+                                ),
+                                modifier = Modifier.testTag(tab.testTag)
+                            )
+                        }
 
+                        // Center Camera action in the middle of the Bottom Navigation bar
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .align(Alignment.CenterVertically),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(52.dp)
+                                    .shadow(6.dp, CircleShape)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.linearGradient(
+                                            colors = listOf(neu.waterPrimary, neu.waterAccent)
+                                        )
+                                    )
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "Camera capture to Telegram"
+                                    ) { showCameraCaptureSheet = true }
+                                    .testTag("nav_camera_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PhotoCamera,
+                                    contentDescription = "Capture photo or video to Telegram",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
+
+                        rightTabs.forEach { tab ->
+                            val selected = isTabSelected(tab)
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { navigateToTab(tab.route) },
@@ -189,18 +286,30 @@ fun TeledruvwNavHost(
                     .padding(innerPadding)
             ) {
                 if (showTopLevelNav && useRail) {
-                    NavigationRail(containerColor = neu.surfaceElevated) {
-                        tabs.forEach { tab ->
-                            val selected = currentDest?.hierarchy?.any {
-                                when (tab.route) {
-                                    is HomeRoute -> it.hasRoute<HomeRoute>()
-                                    TransfersRoute -> it.hasRoute<TransfersRoute>()
-                                    FavoritesRoute -> it.hasRoute<FavoritesRoute>()
-                                    SettingsRoute -> it.hasRoute<SettingsRoute>()
-                                    else -> false
-                                }
-                            } ?: false
-
+                    NavigationRail(
+                        containerColor = neu.surfaceElevated,
+                        header = {
+                            Box(
+                                modifier = Modifier
+                                    .padding(vertical = 8.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(neu.waterPrimary)
+                                    .clickable(role = Role.Button) { showCameraCaptureSheet = true }
+                                    .testTag("nav_camera_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PhotoCamera,
+                                    contentDescription = "Capture photo or video to Telegram",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                    ) {
+                        allTabs.forEach { tab ->
+                            val selected = isTabSelected(tab)
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateToTab(tab.route) },
@@ -347,17 +456,14 @@ fun TeledruvwNavHost(
                     composable<FolderDetailRoute> {
                         FolderDetailScreen(
                             onBack = { navController.popBackStack() },
-                            onOpenImageViewer = { accId, cId, msgId ->
-                                navController.navigate(ImageViewerRoute(accId, cId, msgId))
-                            },
-                            onOpenVideoPlayer = { localPath, title ->
-                                navController.navigate(VideoPlayerRoute(localPath, title))
+                            onOpenMediaViewer = { accId, cId, msgId ->
+                                navController.navigate(MediaViewerRoute(accId, cId, msgId))
                             }
                         )
                     }
 
-                    composable<ImageViewerRoute> {
-                        ImageViewerScreen(onBack = { navController.popBackStack() })
+                    composable<MediaViewerRoute> {
+                        MediaViewerScreen(onBack = { navController.popBackStack() })
                     }
 
                     composable<VideoPlayerRoute> { entry ->
@@ -375,11 +481,8 @@ fun TeledruvwNavHost(
 
                     composable<FavoritesRoute> {
                         FavoritesScreen(
-                            onOpenImageViewer = { accId, cId, msgId ->
-                                navController.navigate(ImageViewerRoute(accId, cId, msgId))
-                            },
-                            onOpenVideoPlayer = { localPath, title ->
-                                navController.navigate(VideoPlayerRoute(localPath, title))
+                            onOpenMediaViewer = { accId, cId, msgId ->
+                                navController.navigate(MediaViewerRoute(accId, cId, msgId))
                             }
                         )
                     }
@@ -396,5 +499,17 @@ fun TeledruvwNavHost(
                 }
             }
         }
+    }
+
+    if (showCameraCaptureSheet) {
+        CameraCaptureSheet(
+            onDismiss = { showCameraCaptureSheet = false },
+            onUploadQueued = { msg ->
+                scope.launch { snackbarHostState.showSnackbar(msg) }
+            },
+            onError = { err ->
+                scope.launch { snackbarHostState.showSnackbar(err) }
+            }
+        )
     }
 }

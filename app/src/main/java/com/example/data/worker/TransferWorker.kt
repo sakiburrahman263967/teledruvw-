@@ -73,6 +73,7 @@ class TransferWorker @AssistedInject constructor(
                 transferDao.updateState(transferId, TransferState.QUEUED.name, "Retrying: ${t.message}")
                 Result.retry()
             } else {
+                transfer.sourceUri?.let { runCatching { deleteTemporaryCameraFileIfOwned(Uri.parse(it)) } }
                 transferDao.updateState(transferId, TransferState.FAILED.name, t.message ?: "Transfer failed")
                 notificationHelper.notifyTransferFailed(transferId.toInt(), transfer.fileName, t.message)
                 queueManager.scheduleQueueProcessing()
@@ -242,8 +243,27 @@ class TransferWorker @AssistedInject constructor(
                 state = FileTransferState.REMOTE.name
             )
             notificationHelper.notifyTransferComplete(transferId.toInt(), transfer.fileName, isUpload = true)
+            deleteTemporaryCameraFileIfOwned(uri)
         } finally {
             stagedFile.delete()
+        }
+    }
+
+    private fun deleteTemporaryCameraFileIfOwned(uri: Uri) {
+        val fileName = uri.lastPathSegment?.substringAfterLast('/') ?: return
+        val cameraDir = File(applicationContext.cacheDir, "camera_temp")
+        val candidate = File(cameraDir, fileName)
+        if (candidate.exists()) {
+            candidate.delete()
+        }
+        // Also support direct file:// URI inside cacheDir/camera_temp
+        if (uri.scheme == "file") {
+            uri.path?.let { path ->
+                val direct = File(path)
+                if (direct.absolutePath.startsWith(cameraDir.absolutePath) && direct.exists()) {
+                    direct.delete()
+                }
+            }
         }
     }
 

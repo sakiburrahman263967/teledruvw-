@@ -68,6 +68,7 @@ class TdLibManager @Inject constructor(
 
     private val speedTrackers = ConcurrentHashMap<Int, Pair<Long, Long>>() // fileId -> (lastBytes, lastTimeMs)
     private val historyCursors = ConcurrentHashMap<Pair<Long, Long>, Long>() // (accountId, chatId) -> oldest messageId scanned
+    private val thumbnailFileToMessage = ConcurrentHashMap<Int, Pair<Long, Long>>() // thumbnailFileId -> (chatId, messageId)
 
     fun getHistoryCursor(accountId: Long, chatId: Long): Long? = historyCursors[accountId to chatId]
 
@@ -574,6 +575,7 @@ class TdLibManager @Inject constructor(
             )
         )
         if (file.thumbnailFileId != null && file.thumbnailPath == null) {
+            thumbnailFileToMessage[file.thumbnailFileId] = chatId to messageId
             activeClient?.let { handle ->
                 runCatching { bridge.send(handle, bridge.buildDownloadFile(file.thumbnailFileId, priority = 8)) }
             }
@@ -600,20 +602,34 @@ class TdLibManager @Inject constructor(
     suspend fun recomputeFolderStats(accountId: Long, chatId: Long, latestDate: Long) {
         val count = fileDao.countInFolder(accountId, chatId)
         val totalSize = fileDao.sumSizeInFolder(accountId, chatId)
-        val latest = fileDao.getAllInFolder(accountId, chatId).firstOrNull()
+        val allSorted = fileDao.getAllInFolder(accountId, chatId)
+        val latest = allSorted.firstOrNull()
+        val latestMediaThumb = allSorted.firstNotNullOfOrNull { item ->
+            val candidate = item.thumbnailPath
+                ?: item.localPath?.takeIf { item.mime.startsWith("image/") }
+            candidate?.takeIf { it.isNotBlank() && File(it).exists() }
+        }
+        val latestMediaMime = allSorted.firstOrNull {
+            it.mime.startsWith("image/") || it.mime.startsWith("video/")
+        }?.mime ?: latest?.mime
         folderDao.updateStats(
             accountId = accountId,
             chatId = chatId,
             fileCount = count,
             totalBytes = totalSize,
-            latestThumb = latest?.thumbnailPath ?: latest?.localPath?.takeIf { latest.mime.startsWith("image/") },
-            latestMime = latest?.mime,
+            latestThumb = latestMediaThumb,
+            latestMime = latestMediaMime,
             lastUpdated = maxOf(latestDate, latest?.date ?: 0L)
         )
     }
 
     private suspend fun handleFileProgressUpdate(accountId: Long, file: TdFileInfo) {
         if (file.isDownloadingCompleted && !file.localPath.isNullOrBlank()) {
+            val thumbTarget = thumbnailFileToMessage.remove(file.id)
+            if (thumbTarget != null) {
+                fileDao.updateThumbnailPathByMessage(accountId, thumbTarget.first, thumbTarget.second, file.localPath)
+                recomputeFolderStats(accountId, thumbTarget.first, 0L)
+            }
             fileDao.updateFileDownloadState(
                 accountId = accountId,
                 fileId = file.id,
@@ -621,6 +637,11 @@ class TdLibManager @Inject constructor(
                 state = FileTransferState.DOWNLOADED.name
             )
             fileDao.updateThumbnailPath(accountId, file.id, file.localPath)
+            fileDao.getByFileId(accountId, file.id)?.let { matched ->
+                if (matched.mime.startsWith("image/") || matched.mime.startsWith("video/")) {
+                    recomputeFolderStats(accountId, matched.chatId, 0L)
+                }
+            }
         } else if (file.isDownloadingActive) {
             fileDao.updateFileDownloadState(
                 accountId = accountId,

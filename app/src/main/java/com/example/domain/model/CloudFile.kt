@@ -44,6 +44,13 @@ data class CloudFile(
     val category: FileCategory = categorizeMimeAndName(mime, name),
     val folderName: String = ""
 ) {
+    val isApk: Boolean
+        get() = mime.equals("application/vnd.android.package-archive", ignoreCase = true) ||
+            mime.contains("android.package-archive", ignoreCase = true) ||
+            name.lowercase().let {
+                it.endsWith(".apk") || it.endsWith(".xapk") || it.endsWith(".apkm") || it.endsWith(".apks")
+            }
+
     companion object {
         fun categorizeMimeAndName(mime: String, name: String): FileCategory {
             val lowerMime = mime.lowercase()

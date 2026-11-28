@@ -24,7 +24,7 @@ data class HomeRoute(val openNewFolder: Boolean = false)
 data class FolderDetailRoute(val accountId: Long, val chatId: Long)
 
 @Serializable
-data class ImageViewerRoute(val accountId: Long, val chatId: Long, val messageId: Long)
+data class MediaViewerRoute(val accountId: Long, val chatId: Long, val messageId: Long)
 
 @Serializable
 data class VideoPlayerRoute(val localPath: String, val title: String)

@@ -23,10 +23,29 @@ class TdClientHandle internal constructor(
 @Singleton
 class TdLibClientBridge @Inject constructor() {
 
+    private val nativeLoaded = AtomicBoolean(false)
+
+    private fun ensureNativeLibraryLoaded() {
+        if (nativeLoaded.get()) return
+        synchronized(this) {
+            if (nativeLoaded.get()) return
+            try {
+                System.loadLibrary("tdjni")
+                nativeLoaded.set(true)
+            } catch (t: UnsatisfiedLinkError) {
+                throw MissingTdLibException(
+                    "TDLib native library (libtdjni.so) could not be loaded for ABI ${android.os.Build.SUPPORTED_ABIS.joinToString()}: ${t.message}",
+                    t
+                )
+            }
+        }
+    }
+
     fun createClient(
         onUpdate: (TdUpdate) -> Unit,
         onException: (Throwable) -> Unit
     ): TdClientHandle {
+        ensureNativeLibraryLoaded()
         val updateHandler = Client.ResultHandler { obj ->
             if (obj != null) {
                 parseUpdate(obj)?.let(onUpdate)
@@ -67,6 +86,7 @@ class TdLibClientBridge @Inject constructor() {
 
     fun executeLogVerbosity(level: Int = 1) {
         runCatching {
+            ensureNativeLibraryLoaded()
             Client.execute(TdApi.SetLogVerbosityLevel(level))
         }
     }

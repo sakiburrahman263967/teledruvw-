@@ -147,6 +147,12 @@ class TransferRepositoryImpl @Inject constructor(
             if (item.messageId < 0L) {
                 fileDao.deleteMessages(item.accountId, item.chatId, listOf(item.messageId))
             }
+            item.sourceUri?.let { uriStr ->
+                val lastSeg = Uri.parse(uriStr).lastPathSegment?.substringAfterLast('/')
+                if (!lastSeg.isNullOrBlank()) {
+                    java.io.File(context.cacheDir, "camera_temp/$lastSeg").takeIf { it.exists() }?.delete()
+                }
+            }
         }
         transferDao.deleteById(transferId)
         queueManager.scheduleQueueProcessing()

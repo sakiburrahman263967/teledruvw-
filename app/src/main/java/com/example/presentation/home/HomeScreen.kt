@@ -1,5 +1,11 @@
 package com.example.presentation.home
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,31 +19,37 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.SwitchAccount
+import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,6 +71,7 @@ import com.example.presentation.ui.components.CreateFolderDialog
 import com.example.presentation.ui.components.FileListItemCard
 import com.example.presentation.ui.components.FolderActionsSheet
 import com.example.presentation.ui.components.FolderCard
+import com.example.presentation.ui.components.NeumorphicButton
 import com.example.presentation.ui.components.NeumorphicCard
 import com.example.presentation.ui.components.NeumorphicIconButton
 import com.example.presentation.ui.components.NeumorphicTextField
@@ -84,12 +97,19 @@ fun HomeScreen(
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
+    val selectedFolderIds by viewModel.selectedFolderChatIds.collectAsStateWithLifecycle()
 
     var showCreateFolder by remember(openCreateDialogImmediately) {
         mutableStateOf(openCreateDialogImmediately)
     }
     var showAccountSwitcher by remember { mutableStateOf(false) }
     var actionTargetFolder by remember { mutableStateOf<Folder?>(null) }
+    var showRemoveConfirmDialog by remember { mutableStateOf(false) }
+
+    val inSelectionMode = selectedFolderIds.isNotEmpty()
+    if (inSelectionMode) {
+        BackHandler { viewModel.clearFolderSelection() }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(statusMessage) {
@@ -99,190 +119,348 @@ fun HomeScreen(
         }
     }
 
+    val selectedFolders = remember(folders, selectedFolderIds) {
+        folders.filter { selectedFolderIds.contains(it.chatId) }
+    }
+    val allSelectedArchived = selectedFolders.isNotEmpty() && selectedFolders.all { it.archived }
+
     WaterBackground {
         Scaffold(
             containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             floatingActionButton = {
-                FloatingActionButton(
-                    onClick = { showCreateFolder = true },
-                    containerColor = neu.waterPrimary,
-                    contentColor = Color.White,
-                    modifier = Modifier.testTag("new_folder_fab")
-                ) {
-                    Icon(imageVector = Icons.Filled.CreateNewFolder, contentDescription = "New Folder")
+                if (!inSelectionMode) {
+                    FloatingActionButton(
+                        onClick = { showCreateFolder = true },
+                        containerColor = neu.waterPrimary,
+                        contentColor = Color.White,
+                        modifier = Modifier.testTag("new_folder_fab")
+                    ) {
+                        Icon(imageVector = Icons.Filled.CreateNewFolder, contentDescription = "New Folder")
+                    }
                 }
             }
         ) { innerPadding ->
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .padding(horizontal = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Column(
                     modifier = Modifier
-                        .widthIn(max = 880.dp)
                         .fillMaxSize()
+                        .padding(horizontal = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Top bar
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = 880.dp)
+                            .fillMaxSize()
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Teledruvw",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Text(
-                                text = currentAccount?.let { "${it.name} • ${it.phone.ifBlank { "Vault" }}" }
-                                    ?: "Personal Telegram Cloud",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // Top bar or multi-select contextual header
+                        if (inSelectionMode) {
+                            NeumorphicCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("home_selection_header"),
+                                cornerRadius = 18.dp,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = viewModel::clearFolderSelection,
+                                            modifier = Modifier.testTag("clear_folder_selection_button")
+                                        ) {
+                                            Icon(Icons.Filled.Close, contentDescription = "Cancel selection")
+                                        }
+                                        Text(
+                                            text = "${selectedFolderIds.size} selected",
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        NeumorphicIconButton(
+                                            icon = Icons.Filled.SelectAll,
+                                            contentDescription = "Select all folders",
+                                            onClick = viewModel::selectAllVisibleFolders,
+                                            modifier = Modifier.testTag("select_all_folders_button")
+                                        )
+                                        if (selectedFolders.size == 1) {
+                                            NeumorphicIconButton(
+                                                icon = Icons.Filled.MoreVert,
+                                                contentDescription = "Folder options",
+                                                onClick = { actionTargetFolder = selectedFolders.first() },
+                                                modifier = Modifier.testTag("single_folder_options_button")
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Teledruvw",
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    Text(
+                                        text = currentAccount?.let { "${it.name} • ${it.phone.ifBlank { "Vault" }}" }
+                                            ?: "Personal Telegram Cloud",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    NeumorphicIconButton(
+                                        icon = Icons.Filled.PieChart,
+                                        contentDescription = "Storage statistics",
+                                        onClick = viewModel::loadStorageStats,
+                                        modifier = Modifier.testTag("storage_stats_button")
+                                    )
+                                    NeumorphicIconButton(
+                                        icon = Icons.Filled.Archive,
+                                        contentDescription = "Toggle archived folders",
+                                        active = showArchived,
+                                        onClick = viewModel::toggleShowArchived,
+                                        modifier = Modifier.testTag("toggle_archived_button")
+                                    )
+                                    NeumorphicIconButton(
+                                        icon = Icons.Filled.Refresh,
+                                        contentDescription = "Sync folders",
+                                        onClick = viewModel::refreshFolders,
+                                        modifier = Modifier.testTag("refresh_folders_button")
+                                    )
+                                    NeumorphicIconButton(
+                                        icon = Icons.Filled.SwitchAccount,
+                                        contentDescription = "Switch Telegram account",
+                                        onClick = { showAccountSwitcher = true },
+                                        modifier = Modifier.testTag("account_switcher_button")
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!isOnline) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            NeumorphicCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                cornerRadius = 14.dp,
+                                contentPadding = PaddingValues(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CloudOff,
+                                        contentDescription = null,
+                                        tint = TeledruvwPalette.WarningAmber,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Offline mode — showing cached folders & metadata",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TeledruvwPalette.WarningAmber
+                                    )
+                                }
+                            }
+                        }
+
+                        if (isRefreshing) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = neu.waterPrimary
                             )
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            NeumorphicIconButton(
-                                icon = Icons.Filled.PieChart,
-                                contentDescription = "Storage statistics",
-                                onClick = viewModel::loadStorageStats,
-                                modifier = Modifier.testTag("storage_stats_button")
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        NeumorphicTextField(
+                            value = searchQuery,
+                            onValueChange = viewModel::onSearchQueryChange,
+                            placeholder = "Search folders & files across accounts...",
+                            leadingIcon = Icons.Filled.Search,
+                            trailingContent = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Clear search"
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("home_search_input")
+                        )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        if (folders.isEmpty() && globalFiles.isEmpty()) {
+                            EmptyFoldersState(
+                                isSearching = searchQuery.isNotBlank(),
+                                onCreateFolder = { showCreateFolder = true },
+                                modifier = Modifier.weight(1f)
                             )
-                            NeumorphicIconButton(
-                                icon = Icons.Filled.Archive,
-                                contentDescription = "Toggle archived folders",
-                                active = showArchived,
-                                onClick = viewModel::toggleShowArchived,
-                                modifier = Modifier.testTag("toggle_archived_button")
-                            )
-                            NeumorphicIconButton(
-                                icon = Icons.Filled.Refresh,
-                                contentDescription = "Sync folders",
-                                onClick = viewModel::refreshFolders,
-                                modifier = Modifier.testTag("refresh_folders_button")
-                            )
-                            NeumorphicIconButton(
-                                icon = Icons.Filled.SwitchAccount,
-                                contentDescription = "Switch Telegram account",
-                                onClick = { showAccountSwitcher = true },
-                                modifier = Modifier.testTag("account_switcher_button")
-                            )
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(minSize = 160.dp),
+                                contentPadding = PaddingValues(bottom = if (inSelectionMode) 108.dp else 96.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                items(folders, key = { "${it.accountId}_${it.chatId}" }) { folder ->
+                                    val isSelected = selectedFolderIds.contains(folder.chatId)
+                                    FolderCard(
+                                        folder = folder,
+                                        selected = isSelected,
+                                        onClick = {
+                                            if (inSelectionMode) {
+                                                viewModel.toggleFolderSelection(folder.chatId)
+                                            } else {
+                                                onOpenFolder(folder.accountId, folder.chatId)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            viewModel.toggleFolderSelection(folder.chatId)
+                                        }
+                                    )
+                                }
+
+                                if (globalFiles.isNotEmpty()) {
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        Text(
+                                            text = "Matching Files Across Accounts (${globalFiles.size})",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = neu.waterPrimary,
+                                            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                                        )
+                                    }
+                                    items(
+                                        items = globalFiles,
+                                        key = { "global_${it.id}" },
+                                        span = { GridItemSpan(maxLineSpan) }
+                                    ) { file: CloudFile ->
+                                        FileListItemCard(
+                                            file = file,
+                                            activeTransfer = null,
+                                            selected = false,
+                                            onClick = { onOpenFolder(file.accountId, file.chatId) },
+                                            onLongClick = { onOpenFolder(file.accountId, file.chatId) }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
+                }
 
-                    if (!isOnline) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        NeumorphicCard(
+                // Multi-select bottom action bar
+                AnimatedVisibility(
+                    visible = inSelectionMode,
+                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    NeumorphicCard(
+                        modifier = Modifier
+                            .widthIn(max = 640.dp)
+                            .fillMaxWidth()
+                            .testTag("folder_multiselect_action_bar"),
+                        cornerRadius = 22.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            cornerRadius = 14.dp,
-                            contentPadding = PaddingValues(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            NeumorphicButton(
+                                onClick = viewModel::archiveSelectedFolders,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("multiselect_archive_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.CloudOff,
+                                    imageVector = if (allSelectedArchived) Icons.Filled.Unarchive else Icons.Filled.Archive,
                                     contentDescription = null,
-                                    tint = TeledruvwPalette.WarningAmber,
+                                    tint = Color.White,
                                     modifier = Modifier.size(18.dp)
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Offline mode — showing cached folders & metadata",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TeledruvwPalette.WarningAmber
-                                )
-                            }
-                        }
-                    }
-
-                    if (isRefreshing) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = neu.waterPrimary
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    NeumorphicTextField(
-                        value = searchQuery,
-                        onValueChange = viewModel::onSearchQueryChange,
-                        placeholder = "Search folders & files across accounts...",
-                        leadingIcon = Icons.Filled.Search,
-                        trailingContent = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Clear search"
-                                    )
-                                }
-                            }
-                        },
-                        modifier = Modifier.testTag("home_search_input")
-                    )
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    if (folders.isEmpty() && globalFiles.isEmpty()) {
-                        EmptyFoldersState(
-                            isSearching = searchQuery.isNotBlank(),
-                            onCreateFolder = { showCreateFolder = true },
-                            modifier = Modifier.weight(1f)
-                        )
-                    } else {
-                        LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 160.dp),
-                            contentPadding = PaddingValues(bottom = 96.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            items(folders, key = { "${it.accountId}_${it.chatId}" }) { folder ->
-                                FolderCard(
-                                    folder = folder,
-                                    onClick = { onOpenFolder(folder.accountId, folder.chatId) },
-                                    onLongClick = { actionTargetFolder = folder }
+                                    text = if (allSelectedArchived) "Unarchive" else "Archive",
+                                    color = Color.White
                                 )
                             }
 
-                            if (globalFiles.isNotEmpty()) {
-                                item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Text(
-                                        text = "Matching Files Across Accounts (${globalFiles.size})",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = neu.waterPrimary,
-                                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
-                                    )
-                                }
-                                items(
-                                    items = globalFiles,
-                                    key = { "global_${it.id}" },
-                                    span = { GridItemSpan(maxLineSpan) }
-                                ) { file: CloudFile ->
-                                    FileListItemCard(
-                                        file = file,
-                                        activeTransfer = null,
-                                        selected = false,
-                                        onClick = { onOpenFolder(file.accountId, file.chatId) },
-                                        onLongClick = { onOpenFolder(file.accountId, file.chatId) }
-                                    )
-                                }
+                            OutlinedButton(
+                                onClick = { showRemoveConfirmDialog = true },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = TeledruvwPalette.ErrorCoral
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("multiselect_remove_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Leave / Remove")
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showRemoveConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showRemoveConfirmDialog = false },
+            containerColor = neu.base,
+            title = { Text("Leave & Remove Folders?") },
+            text = {
+                Text(
+                    "Remove ${selectedFolderIds.size} selected folder(s)? Teledruvw will leave those Telegram groups/channels and remove their local cache. Saved Messages will be skipped."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRemoveConfirmDialog = false
+                        viewModel.removeSelectedFolders()
+                    }
+                ) {
+                    Text("Leave / Remove", color = TeledruvwPalette.ErrorCoral)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRemoveConfirmDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     if (showCreateFolder) {
@@ -316,9 +494,18 @@ fun HomeScreen(
     actionTargetFolder?.let { folder ->
         FolderActionsSheet(
             folder = folder,
-            onRename = { newName -> viewModel.renameFolder(folder.chatId, newName) },
-            onToggleArchive = { viewModel.toggleArchiveFolder(folder) },
-            onDelete = { viewModel.deleteFolder(folder) },
+            onRename = { newName ->
+                viewModel.renameFolder(folder.chatId, newName)
+                viewModel.clearFolderSelection()
+            },
+            onToggleArchive = {
+                viewModel.toggleArchiveFolder(folder)
+                viewModel.clearFolderSelection()
+            },
+            onDelete = {
+                viewModel.deleteFolder(folder)
+                viewModel.clearFolderSelection()
+            },
             onDismiss = { actionTargetFolder = null }
         )
     }
@@ -371,7 +558,7 @@ private fun EmptyFoldersState(
                 )
                 if (!isSearching) {
                     Spacer(modifier = Modifier.height(6.dp))
-                    com.example.presentation.ui.components.NeumorphicButton(onClick = onCreateFolder) {
+                    NeumorphicButton(onClick = onCreateFolder) {
                         Text("Create First Folder", color = Color.White)
                     }
                 }

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
@@ -68,7 +69,9 @@ import com.example.domain.model.CloudFile
 import com.example.domain.model.FileCategory
 import com.example.domain.model.FileSortOption
 import com.example.domain.model.FileTransferState
+import androidx.compose.foundation.layout.size
 import com.example.presentation.ui.components.ActionRowCard
+import com.example.presentation.ui.components.ApkQuickCard
 import com.example.presentation.ui.components.FileContextSheet
 import com.example.presentation.ui.components.FileGridItemCard
 import com.example.presentation.ui.components.FileListItemCard
@@ -85,13 +88,13 @@ import com.example.presentation.ui.theme.TeledruvwPalette
 @Composable
 fun FolderDetailScreen(
     onBack: () -> Unit,
-    onOpenImageViewer: (accountId: Long, chatId: Long, messageId: Long) -> Unit,
-    onOpenVideoPlayer: (localPath: String, title: String) -> Unit,
+    onOpenMediaViewer: (accountId: Long, chatId: Long, messageId: Long) -> Unit,
     viewModel: FolderDetailViewModel = hiltViewModel()
 ) {
     val neu = LocalNeumorphicColors.current
     val folder by viewModel.folder.collectAsStateWithLifecycle()
     val files by viewModel.files.collectAsStateWithLifecycle()
+    val apkFiles by viewModel.apkFiles.collectAsStateWithLifecycle()
     val isGridMode by viewModel.isGridMode.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
     val sortOption by viewModel.sortOption.collectAsStateWithLifecycle()
@@ -134,12 +137,10 @@ fun FolderDetailScreen(
     val handleFileTap: (CloudFile) -> Unit = { file ->
         if (selectedIds.isNotEmpty()) {
             viewModel.toggleSelection(file.messageId)
+        } else if (file.category == FileCategory.IMAGES || file.category == FileCategory.VIDEOS) {
+            onOpenMediaViewer(file.accountId, file.chatId, file.messageId)
         } else if (file.state == FileTransferState.DOWNLOADED && !file.localPath.isNullOrBlank()) {
-            when (file.category) {
-                FileCategory.IMAGES -> onOpenImageViewer(file.accountId, file.chatId, file.messageId)
-                FileCategory.VIDEOS -> onOpenVideoPlayer(file.localPath, file.name)
-                else -> viewModel.openExternal(file)
-            }
+            viewModel.openExternal(file)
         } else {
             viewModel.downloadFile(file)
         }
@@ -326,6 +327,50 @@ fun FolderDetailScreen(
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
+
+                    if (apkFiles.isNotEmpty() &&
+                        (selectedCategory == FileCategory.ALL || selectedCategory == FileCategory.DOCUMENTS)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("apk_files_section")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Android,
+                                    contentDescription = null,
+                                    tint = TeledruvwPalette.SuccessTeal,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "APK Files (${apkFiles.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                contentPadding = PaddingValues(vertical = 2.dp)
+                            ) {
+                                items(apkFiles, key = { "apk_${it.id}" }) { apk ->
+                                    val transfer = activeTransfers[apk.fileId] ?: activeTransfers[apk.messageId.toInt()]
+                                    ApkQuickCard(
+                                        file = apk,
+                                        activeTransfer = transfer,
+                                        selected = selectedIds.contains(apk.messageId),
+                                        onClick = { handleFileTap(apk) },
+                                        onLongClick = { contextFile = apk }
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
+                    }
 
                     if (files.isEmpty()) {
                         Box(

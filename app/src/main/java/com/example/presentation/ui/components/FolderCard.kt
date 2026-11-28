@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -17,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.outlined.AudioFile
@@ -31,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -51,7 +54,8 @@ fun FolderCard(
     folder: Folder,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selected: Boolean = false
 ) {
     val neu = LocalNeumorphicColors.current
     val typeIcon = when (folder.type) {
@@ -65,64 +69,97 @@ fun FolderCard(
             .fillMaxWidth()
             .testTag("folder_card_${folder.chatId}"),
         cornerRadius = 22.dp,
+        selected = selected,
         onClick = onClick,
         onLongClick = onLongClick,
-        contentPadding = PaddingValues(14.dp)
+        contentPadding = PaddingValues(12.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Top row: Preview thumbnail or type icon + unread badge
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(neu.waterPrimary.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val thumbFile = folder.latestThumbnailPath?.let { File(it) }?.takeIf { it.exists() }
-                    if (thumbFile != null) {
-                        AsyncImage(
-                            model = thumbFile,
-                            contentDescription = "${folder.name} preview",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.matchParentSize()
-                        )
-                    } else {
-                        val previewIcon = when {
-                            folder.latestFileMime != null -> fileCategoryIcon(
-                                CloudFile.categorizeMimeAndName(folder.latestFileMime, "")
+            // Cover thumbnail banner from latest group media (or folder icon fallback)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(92.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                neu.waterPrimary.copy(alpha = 0.22f),
+                                neu.waterAccent.copy(alpha = 0.14f)
                             )
-                            else -> Icons.Filled.Folder
-                        }
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                val thumbFile = folder.latestThumbnailPath?.let { File(it) }?.takeIf { it.exists() }
+                if (thumbFile != null) {
+                    AsyncImage(
+                        model = thumbFile,
+                        contentDescription = "${folder.name} cover preview",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = 0.25f),
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.35f)
+                                    )
+                                )
+                            )
+                    )
+                } else {
+                    val previewIcon = when {
+                        folder.latestFileMime != null -> fileCategoryIcon(
+                            CloudFile.categorizeMimeAndName(folder.latestFileMime, "")
+                        )
+                        else -> Icons.Filled.Folder
+                    }
+                    Icon(
+                        imageVector = previewIcon,
+                        contentDescription = folder.name,
+                        tint = neu.waterPrimary,
+                        modifier = Modifier.size(36.dp)
+                    )
+                }
+
+                // Selection checkmark (top-left)
+                if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .padding(2.dp)
+                    ) {
                         Icon(
-                            imageVector = previewIcon,
-                            contentDescription = folder.name,
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = "Selected folder",
                             tint = neu.waterPrimary,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                // Type badge + unread count (top-right)
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = typeIcon,
-                        contentDescription = folder.type.name,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
                     if (folder.unreadCount > 0) {
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(neu.waterPrimary)
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -133,10 +170,27 @@ fun FolderCard(
                             )
                         }
                     }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (thumbFile != null) Color.Black.copy(alpha = 0.45f)
+                                else neu.surfaceElevated.copy(alpha = 0.85f)
+                            )
+                            .padding(5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = typeIcon,
+                            contentDescription = folder.type.name,
+                            tint = if (thumbFile != null) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Text(
                 text = folder.name,
@@ -146,7 +200,7 @@ fun FolderCard(
                 overflow = TextOverflow.Ellipsis
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(3.dp))
 
             val memberLabel = if (folder.type == FolderType.GROUP || folder.type == FolderType.SUPERGROUP) {
                 if (folder.memberCount > 0) "${folder.memberCount} members • " else ""

@@ -21,7 +21,7 @@ interface FileDao {
     @Query("SELECT * FROM files WHERE name LIKE '%' || :query || '%' ORDER BY date DESC LIMIT 200")
     fun searchGlobal(query: String): Flow<List<FileEntity>>
 
-    @Query("SELECT * FROM files WHERE accountId = :accountId AND chatId = :chatId")
+    @Query("SELECT * FROM files WHERE accountId = :accountId AND chatId = :chatId ORDER BY date DESC, messageId DESC")
     suspend fun getAllInFolder(accountId: Long, chatId: Long): List<FileEntity>
 
     @Query("SELECT * FROM files WHERE accountId = :accountId AND chatId = :chatId AND messageId = :messageId LIMIT 1")
@@ -47,6 +47,9 @@ interface FileDao {
 
     @Query("UPDATE files SET thumbnailPath = :thumbnailPath WHERE accountId = :accountId AND fileId = :fileId")
     suspend fun updateThumbnailPath(accountId: Long, fileId: Int, thumbnailPath: String)
+
+    @Query("UPDATE files SET thumbnailPath = :thumbnailPath WHERE accountId = :accountId AND chatId = :chatId AND messageId = :messageId")
+    suspend fun updateThumbnailPathByMessage(accountId: Long, chatId: Long, messageId: Long, thumbnailPath: String)
 
     @Query("UPDATE files SET localPath = NULL, state = 'REMOTE' WHERE (:accountId IS NULL OR accountId = :accountId)")
     suspend fun clearLocalFileReferences(accountId: Long?)

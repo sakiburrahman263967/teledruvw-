@@ -41,8 +41,8 @@ fun rememberReduceMotionEnabled(): Boolean {
 }
 
 /**
- * Animated subtle 3-layer sine-wave water background.
- * Automatically renders static waves when the system reduce-motion scale is 0.
+ * Lightweight animated 2-layer sine-wave water background.
+ * Uses a static gradient when "Reduce Motion" is enabled to avoid animation overhead.
  */
 @Composable
 fun WaterBackground(
@@ -53,44 +53,46 @@ fun WaterBackground(
     val neu = LocalNeumorphicColors.current
     val reduceMotion = rememberReduceMotionEnabled()
 
-    val phase1: Float
-    val phase2: Float
-    val phase3: Float
-
     if (reduceMotion) {
-        phase1 = 0.4f
-        phase2 = 1.9f
-        phase3 = 3.5f
-    } else {
-        val transition = rememberInfiniteTransition(label = "water_waves")
-        phase1 = transition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2f * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 8500, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "wave1"
-        ).value
-        phase2 = transition.animateFloat(
-            initialValue = (2f * PI).toFloat(),
-            targetValue = 0f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 11000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "wave2"
-        ).value
-        phase3 = transition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2f * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 12000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "wave3"
-        ).value
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            neu.base,
+                            neu.surfaceElevated.copy(alpha = 0.65f),
+                            neu.waterPrimary.copy(alpha = (if (neu.isDark) 0.12f else 0.08f) * intensity)
+                        )
+                    )
+                )
+        ) {
+            content()
+        }
+        return
     }
+
+    val transition = rememberInfiniteTransition(label = "water_waves")
+    val phase1 = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 9000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "wave1"
+    ).value
+    val phase2 = transition.animateFloat(
+        initialValue = (2f * PI).toFloat(),
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 12000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "wave2"
+    ).value
+
+    val wavePath = remember { Path() }
 
     Box(
         modifier = modifier
@@ -110,34 +112,26 @@ fun WaterBackground(
             val h = size.height
 
             drawWaveLayer(
+                path = wavePath,
                 width = w,
                 height = h,
-                baseY = h * 0.78f,
-                amplitude = h * 0.032f * intensity,
-                frequency = 1.35f,
+                baseY = h * 0.80f,
+                amplitude = h * 0.030f * intensity,
+                frequency = 1.4f,
                 phase = phase1,
                 color = neu.waterPrimary.copy(alpha = (if (neu.isDark) 0.11f else 0.08f) * intensity),
                 accentColor = neu.waterAccent.copy(alpha = 0.03f * intensity)
             )
             drawWaveLayer(
+                path = wavePath,
                 width = w,
                 height = h,
-                baseY = h * 0.84f,
-                amplitude = h * 0.028f * intensity,
-                frequency = 1.85f,
+                baseY = h * 0.88f,
+                amplitude = h * 0.024f * intensity,
+                frequency = 1.9f,
                 phase = phase2,
-                color = neu.waterAccent.copy(alpha = (if (neu.isDark) 0.09f else 0.09f) * intensity),
+                color = neu.waterAccent.copy(alpha = (if (neu.isDark) 0.12f else 0.09f) * intensity),
                 accentColor = neu.waterPrimary.copy(alpha = 0.04f * intensity)
-            )
-            drawWaveLayer(
-                width = w,
-                height = h,
-                baseY = h * 0.90f,
-                amplitude = h * 0.022f * intensity,
-                frequency = 2.3f,
-                phase = phase3,
-                color = neu.waterPrimary.copy(alpha = (if (neu.isDark) 0.13f else 0.10f) * intensity),
-                accentColor = neu.waterAccent.copy(alpha = 0.05f * intensity)
             )
         }
         content()
@@ -145,6 +139,7 @@ fun WaterBackground(
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawWaveLayer(
+    path: Path,
     width: Float,
     height: Float,
     baseY: Float,
@@ -154,20 +149,19 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawWaveLayer(
     color: Color,
     accentColor: Color
 ) {
-    val path = Path().apply {
-        moveTo(0f, height)
-        lineTo(0f, baseY)
-        val step = (width / 48f).coerceAtLeast(8f)
-        var x = 0f
-        while (x <= width + step) {
-            val normalizedX = (x / width) * (2f * PI.toFloat()) * frequency
-            val y = baseY + sin(normalizedX + phase) * amplitude
-            lineTo(x, y)
-            x += step
-        }
-        lineTo(width, height)
-        close()
+    path.reset()
+    path.moveTo(0f, height)
+    path.lineTo(0f, baseY)
+    val step = (width / 24f).coerceAtLeast(16f)
+    var x = 0f
+    while (x <= width + step) {
+        val normalizedX = (x / width) * (2f * PI.toFloat()) * frequency
+        val y = baseY + sin(normalizedX + phase) * amplitude
+        path.lineTo(x, y)
+        x += step
     }
+    path.lineTo(width, height)
+    path.close()
     drawPath(
         path = path,
         brush = Brush.verticalGradient(

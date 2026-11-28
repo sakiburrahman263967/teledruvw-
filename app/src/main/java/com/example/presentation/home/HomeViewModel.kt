@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.domain.model.Account
 import com.example.domain.model.CloudFile
 import com.example.domain.model.Folder
+import com.example.domain.model.FolderType
 import com.example.domain.model.StorageStats
 import com.example.domain.repository.AccountRepository
 import com.example.domain.repository.FileRepository
@@ -55,6 +56,9 @@ class HomeViewModel @Inject constructor(
 
     private val _storageStats = MutableStateFlow<StorageStats?>(null)
     val storageStats: StateFlow<StorageStats?> = _storageStats.asStateFlow()
+
+    private val _selectedFolderChatIds = MutableStateFlow<Set<Long>>(emptySet())
+    val selectedFolderChatIds: StateFlow<Set<Long>> = _selectedFolderChatIds.asStateFlow()
 
     val folders: StateFlow<List<Folder>> = combine(
         currentAccount,
@@ -122,6 +126,71 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             folderRepository.deleteFolder(folder.accountId, folder.chatId)
                 .onFailure { _statusMessage.value = it.message ?: "Delete failed" }
+        }
+    }
+
+    fun toggleFolderSelection(chatId: Long) {
+        val current = _selectedFolderChatIds.value
+        _selectedFolderChatIds.value = if (current.contains(chatId)) {
+            current - chatId
+        } else {
+            current + chatId
+        }
+    }
+
+    fun selectAllVisibleFolders() {
+        _selectedFolderChatIds.value = folders.value.map { it.chatId }.toSet()
+    }
+
+    fun clearFolderSelection() {
+        _selectedFolderChatIds.value = emptySet()
+    }
+
+    fun archiveSelectedFolders() {
+        val selectedIds = _selectedFolderChatIds.value
+        val targets = folders.value.filter { selectedIds.contains(it.chatId) }
+        if (targets.isEmpty()) return
+        val shouldArchive = targets.any { !it.archived }
+        viewModelScope.launch {
+            targets.forEach { folder ->
+                folderRepository.setFolderArchived(folder.accountId, folder.chatId, shouldArchive)
+            }
+            clearFolderSelection()
+            _statusMessage.value = if (shouldArchive) {
+                "Archived ${targets.size} folder(s)"
+            } else {
+                "Unarchived ${targets.size} folder(s)"
+            }
+        }
+    }
+
+    fun removeSelectedFolders() {
+        val selectedIds = _selectedFolderChatIds.value
+        val targets = folders.value.filter { selectedIds.contains(it.chatId) }
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            var removedCount = 0
+            var skippedSaved = 0
+            var lastError: String? = null
+            targets.forEach { folder ->
+                if (folder.type == FolderType.SAVED_MESSAGES) {
+                    skippedSaved++
+                } else {
+                    folderRepository.deleteFolder(folder.accountId, folder.chatId)
+                        .onSuccess { removedCount++ }
+                        .onFailure { lastError = it.message }
+                }
+            }
+            clearFolderSelection()
+            _statusMessage.value = when {
+                removedCount > 0 && skippedSaved > 0 ->
+                    "Removed $removedCount folder(s) (Saved Messages cannot be left)"
+                removedCount > 0 ->
+                    "Left/removed $removedCount folder(s)"
+                skippedSaved > 0 ->
+                    "Saved Messages cannot be removed"
+                else -> lastError ?: "Failed to remove selected folders"
+            }
         }
     }
 

@@ -27,6 +27,16 @@ class ExampleUnitTest {
         )
         assertEquals(FileCategory.ARCHIVES, CloudFile.categorizeMimeAndName("application/zip", "backup.zip"))
         assertEquals(FileCategory.OTHER, CloudFile.categorizeMimeAndName("application/octet-stream", "blob.bin"))
+
+        val apk = CloudFile(
+            id = 1L, accountId = 1L, chatId = 1L, messageId = 1L, fileId = 1,
+            name = "Teledruvw.apk", mime = "application/vnd.android.package-archive", size = 1024L, date = 1L
+        )
+        val xapk = apk.copy(name = "Game.xapk", mime = "application/octet-stream")
+        val zip = apk.copy(name = "backup.zip", mime = "application/zip")
+        assertTrue(apk.isApk)
+        assertTrue(xapk.isApk)
+        assertFalse(zip.isApk)
     }
 
     @Test

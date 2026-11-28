@@ -3,5 +3,6 @@
     <files-path name="tdlib_files" path="tdlib/" />
     <files-path name="downloads" path="downloads/" />
     <cache-path name="staging" path="staging/" />
+    <cache-path name="camera_temp" path="camera_temp/" />
     <external-files-path name="ext_downloads" path="Downloads/" />
 </paths>

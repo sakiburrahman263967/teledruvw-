@@ -44,8 +44,7 @@ import com.example.presentation.ui.theme.TeledruvwPalette
 
 @Composable
 fun FavoritesScreen(
-    onOpenImageViewer: (accountId: Long, chatId: Long, messageId: Long) -> Unit,
-    onOpenVideoPlayer: (localPath: String, title: String) -> Unit,
+    onOpenMediaViewer: (accountId: Long, chatId: Long, messageId: Long) -> Unit,
     viewModel: FavoritesViewModel = hiltViewModel()
 ) {
     val files by viewModel.starredFiles.collectAsStateWithLifecycle()
@@ -135,12 +134,10 @@ fun FavoritesScreen(
                                     activeTransfer = null,
                                     selected = false,
                                     onClick = {
-                                        if (file.state == FileTransferState.DOWNLOADED && !file.localPath.isNullOrBlank()) {
-                                            when (file.category) {
-                                                FileCategory.IMAGES -> onOpenImageViewer(file.accountId, file.chatId, file.messageId)
-                                                FileCategory.VIDEOS -> onOpenVideoPlayer(file.localPath, file.name)
-                                                else -> viewModel.openExternal(file)
-                                            }
+                                        if (file.category == FileCategory.IMAGES || file.category == FileCategory.VIDEOS) {
+                                            onOpenMediaViewer(file.accountId, file.chatId, file.messageId)
+                                        } else if (file.state == FileTransferState.DOWNLOADED && !file.localPath.isNullOrBlank()) {
+                                            viewModel.openExternal(file)
                                         } else {
                                             viewModel.downloadFile(file)
                                         }
