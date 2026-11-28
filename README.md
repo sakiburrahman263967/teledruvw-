@@ -1,75 +1,89 @@
 # Teledruvw — Personal Cloud Storage on Telegram
 
-Teledruvw turns your personal Telegram account(s) into a Google Drive-style cloud storage manager built with Kotlin, Jetpack Compose, Material 3 Neumorphism, Clean Architecture, Hilt, Room + SQLCipher, WorkManager, Media3 ExoPlayer, and TDLib.
+> Your Telegram account, turned into your own Google Drive-style cloud storage. Beautiful, private, and yours.
 
-> **Personal Use Disclaimer:** Teledruvw is strictly for personal use. Not for bulk or commercial storage — using Telegram accounts for automated, bulk, or commercial file hosting may violate Telegram's Terms of Service.
+[![Build](https://github.com/sakiburrahman263967/teledruvw-/actions/workflows/build.yml/badge.svg)](https://github.com/sakiburrahman263967/teledruvw-/actions)
+[![Release](https://img.shields.io/github/v/release/sakiburrahman263967/teledruvw-)](https://github.com/sakiburrahman263967/teledruvw-/releases)
+[![Platform](https://img.shields.io/badge/Platform-Android-green.svg)](https://github.com/sakiburrahman263967/teledruvw-/releases)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-blue.svg)](https://kotlinlang.org)
 
----
+## 📥 Download
 
-## Features
+Get the latest APK from the [**Releases page**](https://github.com/sakiburrahman263967/teledruvw-/releases) and install it on your Android phone. No computer needed.
 
-- **Neumorphism + Animated Water-Wave UI:** Soft elevated/recessed Material 3 Neumorphic surfaces paired with a live 3-layer animated water-wave background and ripple touch feedback.
-- **Appearance & Reduce Motion:** Supports **System**, **Light**, and **Dark** themes plus a **Reduce Motion** toggle that pauses background wave animations to save battery.
-- **Zero Hardcoded Secrets (In-App API Setup):** Prompts for your own `api_id` and `api_hash` on first launch and stores them locally on-device in Jetpack DataStore. No Telegram API keys are baked into the APK or source repository.
-- **Full Telegram Auth Flow:** Supports Phone Number → OTP Verification Code → Optional 2FA Cloud Password.
-- **Multi-Account Support:** Add, switch between, or remove multiple Telegram accounts, each with isolated TDLib directories, folder lists, local caches, and download queues.
-- **Real-Time Folder Sync & Chat History:** Uses Telegram groups, channels, and Saved Messages as folders. Automatically syncs folders, fetches full chat history (documents, APKs, ZIPs, PDFs, photos, videos, audio), and listens to real-time message updates.
-- **Create Folders:** Create new private Telegram groups or channels directly from the Home screen to organize your files.
-- **Rich File Browser:** Switch between List and Grid views, search globally or inside folders, filter by file type (Images, Videos, Audio, Documents/APKs, Archives), sort by date/name/size, and select multiple files.
-- **APK & Document Support:** Recognizes `.apk` packages (`application/vnd.android.package-archive`), PDFs, archives, and documents with manual on-tap download progress.
-- **Built-In Media Viewers:** Full-screen pinch-to-zoom Image Viewer and Media3 ExoPlayer Video Player.
-- **Background Transfers (WorkManager):** Uploads and downloads survive app backgrounding/kill via `HiltWorker` foreground service with parallel concurrency sliders (**1–5** simultaneous downloads/uploads, default 3).
-- **Auto-Download & Data Controls:**
-  - **Auto-Download Toggle** (Default: **OFF**) with per-category selection (Images, Videos, Documents).
-  - **Wi-Fi Only Mode** (Default: **ON**) to pause/block downloads on cellular data.
-  - **Net-Merge Hint** for combining multiple connections for faster transfers.
-- **Favorites & Offline Access:** Star important files and folders for quick access and browse cached content offline.
-- **Storage & Cache Management:** View live storage/cache usage and clear local file cache in one tap.
-- **Security & Encryption:**
-  - **Biometric App Lock** (fingerprint / face unlock on launch).
-  - **SQLCipher Encrypted Local DB** protected by an `AndroidKeyStore`-wrapped 256-bit key.
-- **Home Screen Widget & App Shortcuts:** Quick actions for Transfers and New Folder creation.
+## ✨ What is Teledruvw?
 
----
+Teledruvw turns your personal Telegram account into a cloud drive. Your groups, channels and Saved Messages become folders — your photos, videos, documents and APKs live there, organised and searchable, with a calm water-inspired design.
 
-## How to Get Your Telegram `api_id` and `api_hash`
+## 🌟 Features
 
-Because Teledruvw connects directly to Telegram via MTProto (TDLib) without any intermediary server or bundled developer keys, each user provides their own personal Telegram API credentials on first launch:
+### Beautiful by design
 
-1. Open [https://my.telegram.org/apps](https://my.telegram.org/apps) in your browser and sign in with your Telegram phone number.
-2. Enter the confirmation code sent to your Telegram app.
-3. Click **API development tools** and fill out the short form (for example, App title: `Teledruvw`, Short name: `teledruvw`, Platform: `Android`).
-4. Copy your numeric **App `api_id`** and 32-character **App `api_hash`**.
-5. Launch **Teledruvw**, enter your **API ID** and **API Hash** on the first screen, and tap **Save & Continue** before signing in with your phone number.
+- Neumorphic Material 3 design with a live animated water-wave background
+- Light, Dark and System themes, plus a Reduce Motion mode to save battery
+- Ripple touch feedback on every tap
 
-> Your API credentials are saved strictly on your device in local DataStore preferences and are never uploaded or hardcoded.
+### Your files, your folders
 
----
+- Telegram groups, channels and Saved Messages become folders, synced in real time
+- Create new private groups or channels as folders, right from the Home screen
+- List and Grid views, global search, filters by file type, sort by date / name / size, multi-select
 
-## Tech Stack & Architecture
+### Watch, listen and read inside the app
 
-- **Language & UI:** Kotlin, Jetpack Compose, Material 3, Compose Navigation (type-safe `@Serializable` routes)
-- **Architecture:** MVVM + Clean Architecture (`domain/`, `data/`, `presentation/`)
-- **Dependency Injection:** Hilt + `HiltWorker`
-- **Telegram Networking:** TDLib (`com.github.tdlibx:td:1.8.56` via JitPack — bundles `org.drinkless.tdlib` and native `.so` ABIs automatically)
-- **Local Storage:** Room + SQLCipher (`net.zetetic:sqlcipher-android`) + Jetpack DataStore
-- **Media & Background Work:** Coil (with video frame decoding), Media3 ExoPlayer, WorkManager (`dataSync` foreground service)
-- **Min SDK:** 24 | **Target SDK:** 36
+- Full-screen image viewer with pinch-to-zoom
+- Built-in video player (Media3 ExoPlayer)
+- APKs, PDFs, ZIPs and documents with on-tap download progress
 
----
+### Transfers that don't stop
 
-## Building from Source
+- Background uploads and downloads that survive the app being closed
+- Parallel transfers — 1 to 5 at a time (default 3)
+- Auto-download per category, and Wi-Fi-only mode to save mobile data
 
-No API keys or `.env` files are required at build time.
+### Private and secure
+
+- Your `api_id` and `api_hash` are entered inside the app and stored only on your device — never in the app or in this repo
+- Biometric app lock (fingerprint / face unlock)
+- Encrypted local database (SQLCipher, key protected by Android KeyStore)
+
+### And more
+
+- Multi-account support — add, switch or remove Telegram accounts
+- Favourites and offline access to cached files
+- Storage and cache manager with one-tap clear
+- Home screen widget and app shortcuts for Transfers and New Folder
+
+## 🚀 Get started in 2 minutes
+
+1. Open [my.telegram.org/apps](https://my.telegram.org/apps) and sign in with your Telegram phone number.
+2. Open **API development tools**, create an app, and copy your numeric `api_id` and 32-character `api_hash`.
+3. Open Teledruvw, enter them on the first screen, and tap **Save & Continue**.
+4. Sign in with your phone number, the OTP code, and your 2FA cloud password if you have one.
+
+> Your API credentials stay strictly on your device in local storage. They are never uploaded or hardcoded anywhere.
+
+## 🛠 Tech stack
+
+- **Language & UI:** Kotlin, Jetpack Compose, Material 3
+- **Architecture:** MVVM + Clean Architecture, Hilt
+- **Telegram:** TDLib via JitPack
+- **Local storage:** Room + SQLCipher, Jetpack DataStore
+- **Media & background work:** Coil, Media3 ExoPlayer, WorkManager
+- **Min SDK:** 24 · **Target SDK:** 36
+
+## 🔨 Build it yourself
 
 ```bash
 # Build the Debug APK
 gradle :app:assembleDebug
 
-# Run Unit Tests
+# Run unit tests
 gradle :app:testDebugUnitTest
 ```
 
-### Automated GitHub Actions Builds
+No API keys or `.env` files are needed at build time. Every push to `main` also builds the APK automatically with GitHub Actions and publishes it to [Releases](https://github.com/sakiburrahman263967/teledruvw-/releases).
 
-Pushes to `main` automatically run `.github/workflows/build.yml` to compile the Debug APK, run unit tests, and publish `teledruvw-debug-apk` as a downloadable workflow artifact.
+## ⚠️ Personal use only
+
+Teledruvw is strictly for personal use. Using Telegram accounts for bulk or commercial file hosting may violate Telegram's Terms of Service.
