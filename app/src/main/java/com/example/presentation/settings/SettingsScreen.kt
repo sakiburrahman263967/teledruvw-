@@ -63,6 +63,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,6 +88,7 @@ import com.example.presentation.ui.components.neumorphicPressed
 import com.example.presentation.ui.theme.LocalNeumorphicColors
 import com.example.presentation.ui.theme.TeledruvwPalette
 import com.example.util.Formatters
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
@@ -109,6 +111,7 @@ fun SettingsScreen(
     var showAboutDialog by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
 
+    val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(statusMessage) {
         statusMessage?.let {
@@ -684,6 +687,12 @@ fun SettingsScreen(
                             }
                         }
                     }
+
+                    AboutCreditsCard(
+                        onShowMessage = { msg ->
+                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                        }
+                    )
 
                     Spacer(modifier = Modifier.height(24.dp))
                 }

@@ -8,4 +8,19 @@
     <string name="settings_title">Settings</string>
     <string name="settings_net_merge_hint">Tip: Use a Net-Merge app (Wi-Fi + mobile data link aggregation) alongside Teledruvw for faster parallel transfer speeds.</string>
     <string name="settings_about_disclaimer">Personal use only. Not for bulk commercial storage. Telegram ToS applies.</string>
+    <string name="credits_section_header">About the developer</string>
+    <string name="credits_developer_name">Sakibur Rahman</string>
+    <string name="credits_subtitle">Teledruvw · Made with 💧 and Kotlin</string>
+    <string name="credits_version_format">Version %1$s</string>
+    <string name="credits_label_portfolio">Portfolio</string>
+    <string name="credits_label_github">GitHub</string>
+    <string name="credits_label_linkedin">LinkedIn</string>
+    <string name="credits_label_instagram">Instagram</string>
+    <string name="credits_label_facebook">Facebook</string>
+    <string name="credits_cd_portfolio">Open portfolio website</string>
+    <string name="credits_cd_github">Open GitHub repository</string>
+    <string name="credits_cd_linkedin">Open LinkedIn profile</string>
+    <string name="credits_cd_instagram">Open Instagram profile</string>
+    <string name="credits_cd_facebook">Open Facebook profile</string>
+    <string name="credits_link_open_error">Unable to open link on this device</string>
 </resources>
