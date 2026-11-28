@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_folder"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_folder_short"
+        android:shortcutLongLabel="@string/shortcut_new_folder_long">
+        <intent
+            android:action="com.example.ACTION_NEW_FOLDER"
+            android:targetPackage="com.aistudio.teledruvw.kqzmxp"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="transfers"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_transfers_short"
+        android:shortcutLongLabel="@string/shortcut_transfers_long">
+        <intent
+            android:action="com.example.ACTION_TRANSFERS"
+            android:targetPackage="com.aistudio.teledruvw.kqzmxp"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>

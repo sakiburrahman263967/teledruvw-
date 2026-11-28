@@ -1,0 +1,684 @@
+package com.example.data.tdlib
+
+import android.content.Context
+import com.example.data.db.dao.AccountDao
+import com.example.data.db.dao.FileDao
+import com.example.data.db.dao.FolderDao
+import com.example.data.db.dao.TransferDao
+import com.example.data.db.entity.FileEntity
+import com.example.data.db.entity.FolderEntity
+import com.example.data.prefs.UserPreferencesDataStore
+import com.example.domain.model.AuthState
+import com.example.domain.model.CloudFile
+import com.example.domain.model.FileCategory
+import com.example.domain.model.FileTransferState
+import com.example.domain.model.FolderType
+import com.example.domain.model.TransferState
+import com.example.util.NetworkMonitor
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.drinkless.tdlib.TdApi
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Singleton manager owning the active TDLib client for the current Telegram account.
+ * Closes the active client cleanly before switching accounts or logging out, and maps
+ * real-time TDLib updates into Room DAOs and reactive Flows.
+ */
+@Singleton
+class TdLibManager @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val bridge: TdLibClientBridge,
+    private val accountDao: AccountDao,
+    private val folderDao: FolderDao,
+    private val fileDao: FileDao,
+    private val transferDao: TransferDao,
+    private val prefs: UserPreferencesDataStore,
+    private val networkMonitor: NetworkMonitor
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val sessionMutex = Mutex()
+
+    private var activeAccountId: Long = -1L
+    private var activeClient: TdClientHandle? = null
+    private var currentPhoneNumber: String = ""
+    private var currentUserId: Long = 0L
+
+    private val _authState = MutableStateFlow<AuthState>(AuthState.Initializing)
+    val authState: StateFlow<AuthState> = _authState.asStateFlow()
+
+    private val _fileUpdates = MutableSharedFlow<TdFileInfo>(extraBufferCapacity = 64)
+    val fileUpdates: SharedFlow<TdFileInfo> = _fileUpdates.asSharedFlow()
+
+    private val speedTrackers = ConcurrentHashMap<Int, Pair<Long, Long>>() // fileId -> (lastBytes, lastTimeMs)
+    private val historyCursors = ConcurrentHashMap<Pair<Long, Long>, Long>() // (accountId, chatId) -> oldest messageId scanned
+
+    fun getHistoryCursor(accountId: Long, chatId: Long): Long? = historyCursors[accountId to chatId]
+
+    suspend fun startSessionForAccount(accountId: Long) = sessionMutex.withLock {
+        if (activeAccountId == accountId && activeClient != null && activeClient?.closed?.get() == false) {
+            return@withLock
+        }
+
+        closeCurrentClientInternal()
+
+        activeAccountId = accountId
+        val account = accountDao.getById(accountId)
+        currentPhoneNumber = account?.phone.orEmpty()
+        currentUserId = account?.tdlibUserId ?: 0L
+
+        val currentPrefs = prefs.preferences.first()
+        if (!currentPrefs.hasValidTelegramCredentials) {
+            _authState.value = AuthState.MissingApiCredentials
+            return@withLock
+        }
+
+        _authState.value = AuthState.Initializing
+        bridge.executeLogVerbosity(1)
+
+        runCatching {
+            val handle = bridge.createClient(
+                onUpdate = { update -> handleTdUpdate(accountId, update) },
+                onException = { err ->
+                    _authState.value = AuthState.Error(err.message ?: "TDLib runtime error")
+                }
+            )
+            activeClient = handle
+        }.onFailure { err ->
+            _authState.value = AuthState.Error(err.message ?: "Failed to initialize TDLib client")
+        }
+    }
+
+    suspend fun closeSession() = sessionMutex.withLock {
+        closeCurrentClientInternal()
+        activeAccountId = -1L
+        _authState.value = AuthState.LoggedOut
+    }
+
+    private suspend fun closeCurrentClientInternal() {
+        val handle = activeClient ?: return
+        activeClient = null
+        if (!handle.closed.getAndSet(true)) {
+            runCatching { bridge.send(handle, bridge.buildClose()) }
+        }
+    }
+
+    suspend fun submitPhoneNumber(phone: String) {
+        val handle = activeClient ?: return
+        currentPhoneNumber = phone.trim()
+        runCatching {
+            bridge.send(handle, bridge.buildSetPhoneNumber(currentPhoneNumber))
+        }.onFailure {
+            _authState.value = AuthState.Error(it.message ?: "Invalid phone number")
+        }
+    }
+
+    suspend fun submitAuthCode(code: String) {
+        val handle = activeClient ?: return
+        runCatching {
+            bridge.send(handle, bridge.buildCheckCode(code.trim()))
+        }.onFailure {
+            _authState.value = AuthState.Error(it.message ?: "Invalid verification code")
+        }
+    }
+
+    suspend fun submitPassword(password: String) {
+        val handle = activeClient ?: return
+        runCatching {
+            bridge.send(handle, bridge.buildCheckPassword(password))
+        }.onFailure {
+            _authState.value = AuthState.Error(it.message ?: "Incorrect 2FA password")
+        }
+    }
+
+    suspend fun refreshChats(accountId: Long) {
+        val handle = ensureClient(accountId) ?: return
+        runCatching { bridge.send(handle, bridge.buildLoadChats(100)) }
+        runCatching {
+            val chatsObj = bridge.send(handle, bridge.buildGetChats(100))
+            val chatIds = chatsObj.chatIds ?: longArrayOf()
+            for (chatId in chatIds) {
+                runCatching {
+                    val chatObj = bridge.send(handle, bridge.buildGetChat(chatId))
+                    bridge.parseChat(chatObj)?.let { upsertChatFolder(accountId, it) }
+                }
+            }
+        }
+    }
+
+    /**
+     * Fetches chat history cleanly from TDLib.
+     * TDLib's GetChatHistory may return 0 or 1 locally cached message on the first call,
+     * so we open the chat, page backwards until we collect enough file messages or exhaust history,
+     * and on initial folder open (fromMessageId == 0L) also query SearchChatMessages with
+     * Document/PhotoVideo/Audio filters so APKs, ZIPs, PDFs, and media appear immediately.
+     */
+    suspend fun loadChatHistory(
+        accountId: Long,
+        chatId: Long,
+        fromMessageId: Long,
+        limit: Int
+    ): List<TdMessage> {
+        val handle = ensureClient(accountId) ?: return emptyList()
+
+        if (fromMessageId == 0L) {
+            runCatching { bridge.send(handle, bridge.buildOpenChat(chatId)) }
+            runCatching { bridge.send(handle, bridge.buildGetChat(chatId)) }
+        }
+
+        val collectedById = LinkedHashMap<Long, TdMessage>()
+        var cursorId = fromMessageId
+        val maxPages = 8
+
+        for (page in 0 until maxPages) {
+            var result = bridge.send(handle, bridge.buildGetChatHistory(chatId, cursorId, 50))
+            var batch = bridge.parseMessages(result)
+
+            if (batch.isEmpty() && page == 0 && cursorId == 0L) {
+                // First GetChatHistory on an uncached chat often triggers an async server fetch
+                delay(350L)
+                result = bridge.send(handle, bridge.buildGetChatHistory(chatId, cursorId, 50))
+                batch = bridge.parseMessages(result)
+            }
+
+            if (batch.isEmpty()) break
+
+            var minIdInBatch = Long.MAX_VALUE
+            for (msg in batch) {
+                if (msg.id < minIdInBatch) minIdInBatch = msg.id
+                if (msg.id != cursorId) {
+                    collectedById.putIfAbsent(msg.id, msg)
+                }
+            }
+
+            if (minIdInBatch == Long.MAX_VALUE || minIdInBatch == cursorId) break
+            cursorId = minIdInBatch
+            val prevStored = historyCursors[accountId to chatId]
+            if (prevStored == null || cursorId < prevStored) {
+                historyCursors[accountId to chatId] = cursorId
+            }
+
+            val filesSoFar = collectedById.values.count { it.file != null }
+            if (filesSoFar >= limit) break
+        }
+
+        if (fromMessageId == 0L) {
+            // Also fetch documents (APK, ZIP, PDF, etc.) & media directly via SearchChatMessages
+            // so files buried behind many text messages appear on first open.
+            val filters: List<TdApi.SearchMessagesFilter> = listOf(
+                TdApi.SearchMessagesFilterDocument(),
+                TdApi.SearchMessagesFilterPhotoAndVideo(),
+                TdApi.SearchMessagesFilterAudio()
+            )
+            for (filter in filters) {
+                runCatching {
+                    val found = bridge.send(
+                        handle,
+                        bridge.buildSearchChatMessages(
+                            chatId = chatId,
+                            query = "",
+                            fromMessageId = 0L,
+                            limit = 50,
+                            filter = filter
+                        )
+                    )
+                    bridge.parseFoundMessages(found).forEach { msg ->
+                        collectedById.putIfAbsent(msg.id, msg)
+                    }
+                }
+            }
+        }
+
+        return collectedById.values.toList()
+    }
+
+    suspend fun searchChatFiles(accountId: Long, chatId: Long, query: String): List<TdMessage> {
+        val handle = ensureClient(accountId) ?: return emptyList()
+        val result = bridge.send(
+            handle,
+            bridge.buildSearchChatMessages(
+                chatId = chatId,
+                query = query,
+                fromMessageId = 0L,
+                limit = 50,
+                filter = null
+            )
+        )
+        return bridge.parseFoundMessages(result)
+    }
+
+    suspend fun createFolderChat(accountId: Long, title: String, asChannel: Boolean): TdChat {
+        val handle = ensureClient(accountId)
+            ?: throw IllegalStateException("TDLib session not active")
+        val chatObj = if (asChannel) {
+            bridge.send(handle, bridge.buildCreateChannel(title))
+        } else {
+            val created = bridge.send(handle, bridge.buildCreateBasicGroup(title))
+            bridge.send(handle, bridge.buildGetChat(created.chatId))
+        }
+        val chat = bridge.parseChat(chatObj)
+            ?: throw IllegalStateException("Unable to parse created Telegram chat")
+        upsertChatFolder(accountId, chat)
+        return chat
+    }
+
+    suspend fun renameFolderChat(accountId: Long, chatId: Long, newName: String) {
+        val handle = ensureClient(accountId)
+            ?: throw IllegalStateException("TDLib session not active")
+        bridge.send(handle, bridge.buildSetChatTitle(chatId, newName))
+        folderDao.updateTitle(accountId, chatId, newName)
+    }
+
+    suspend fun deleteFolderChat(accountId: Long, chatId: Long) {
+        val handle = ensureClient(accountId)
+            ?: throw IllegalStateException("TDLib session not active")
+        runCatching { bridge.send(handle, bridge.buildLeaveChat(chatId)) }
+        runCatching { bridge.send(handle, bridge.buildDeleteChatHistory(chatId)) }
+        folderDao.deleteFolder(accountId, chatId)
+        fileDao.deleteByFolder(accountId, chatId)
+    }
+
+    suspend fun deleteMessages(accountId: Long, chatId: Long, messageIds: List<Long>) {
+        val handle = ensureClient(accountId)
+            ?: throw IllegalStateException("TDLib session not active")
+        if (messageIds.isNotEmpty()) {
+            bridge.send(handle, bridge.buildDeleteMessages(chatId, messageIds.toLongArray()))
+        }
+    }
+
+    suspend fun startDownloadFile(accountId: Long, fileId: Int): TdFileInfo {
+        val handle = ensureClient(accountId)
+            ?: throw IllegalStateException("TDLib session not active")
+        val tdFile = bridge.send(handle, bridge.buildDownloadFile(fileId, priority = 16))
+        val info = bridge.parseFileInfo(tdFile)
+        handleFileProgressUpdate(accountId, info)
+        _fileUpdates.tryEmit(info)
+        return info
+    }
+
+    suspend fun refreshFileState(accountId: Long, fileId: Int): TdFileInfo? {
+        val handle = ensureClient(accountId) ?: return null
+        val tdFile = runCatching { bridge.send(handle, bridge.buildGetFile(fileId)) }.getOrNull() ?: return null
+        val info = bridge.parseFileInfo(tdFile)
+        handleFileProgressUpdate(accountId, info)
+        return info
+    }
+
+    suspend fun cancelDownloadFile(accountId: Long, fileId: Int) {
+        val handle = activeClient ?: return
+        if (activeAccountId == accountId) {
+            runCatching { bridge.send(handle, bridge.buildCancelDownloadFile(fileId)) }
+        }
+    }
+
+    suspend fun cancelUploadFile(accountId: Long, fileId: Int) {
+        val handle = activeClient ?: return
+        if (activeAccountId == accountId) {
+            runCatching { bridge.send(handle, bridge.buildCancelUploadFile(fileId)) }
+        }
+    }
+
+    suspend fun sendFileMessage(
+        accountId: Long,
+        chatId: Long,
+        localPath: String,
+        mime: String,
+        caption: String = ""
+    ): TdMessage {
+        val handle = ensureClient(accountId)
+            ?: throw IllegalStateException("TDLib session not active")
+        val msgObj = bridge.send(handle, bridge.buildSendFileMessage(chatId, localPath, mime, caption))
+        return bridge.parseMessage(msgObj)
+    }
+
+    fun getAccountStorageDir(accountId: Long): File =
+        File(context.filesDir, "tdlib/account_$accountId").apply { mkdirs() }
+
+    fun deleteAccountFiles(accountId: Long) {
+        getAccountStorageDir(accountId).deleteRecursively()
+    }
+
+    private fun ensureClient(accountId: Long): TdClientHandle? {
+        val handle = activeClient
+        return if (handle != null && !handle.closed.get() && activeAccountId == accountId) handle else null
+    }
+
+    private fun handleTdUpdate(accountId: Long, update: TdUpdate) {
+        scope.launch {
+            when (update) {
+                is TdUpdate.Authorization -> handleAuthUpdate(accountId, update.state)
+                is TdUpdate.NewChat -> upsertChatFolder(accountId, update.chat)
+                is TdUpdate.ChatTitle -> folderDao.updateTitle(accountId, update.chatId, update.title)
+                is TdUpdate.ChatUnreadCount -> folderDao.updateUnreadCount(accountId, update.chatId, update.unreadCount)
+                is TdUpdate.ChatLastMessage -> {
+                    val msg = update.lastMessage ?: return@launch
+                    msg.file?.let { file ->
+                        upsertMessageFile(accountId, update.chatId, msg.id, msg.dateMillis, file)
+                        maybeAutoDownloadFile(accountId, file)
+                    }
+                    recomputeFolderStats(accountId, update.chatId, msg.dateMillis)
+                }
+                is TdUpdate.NewMessage -> {
+                    val msg = update.message
+                    val file = msg.file ?: return@launch
+                    upsertMessageFile(accountId, msg.chatId, msg.id, msg.dateMillis, file)
+                    maybeAutoDownloadFile(accountId, file)
+                    recomputeFolderStats(accountId, msg.chatId, msg.dateMillis)
+                }
+                is TdUpdate.MessagesDeleted -> {
+                    if (update.messageIds.isNotEmpty()) {
+                        fileDao.deleteMessages(accountId, update.chatId, update.messageIds.toList())
+                        recomputeFolderStats(accountId, update.chatId, 0L)
+                    }
+                }
+                is TdUpdate.MessageContentUpdated -> {
+                    val file = update.file ?: return@launch
+                    val existing = fileDao.getByMessage(accountId, update.chatId, update.messageId)
+                    upsertMessageFile(
+                        accountId = accountId,
+                        chatId = update.chatId,
+                        messageId = update.messageId,
+                        dateMillis = existing?.date ?: System.currentTimeMillis(),
+                        file = file
+                    )
+                    recomputeFolderStats(accountId, update.chatId, 0L)
+                }
+                is TdUpdate.GroupMemberCount -> {
+                    val folder = folderDao.getAllForAccount(accountId).firstOrNull {
+                        it.type == FolderType.GROUP.name && !update.isSupergroup ||
+                            (it.type != FolderType.GROUP.name && update.isSupergroup)
+                    }
+                    if (folder != null) {
+                        folderDao.updateMemberCount(accountId, folder.chatId, update.memberCount)
+                    }
+                }
+                is TdUpdate.FileProgress -> {
+                    _fileUpdates.tryEmit(update.file)
+                    handleFileProgressUpdate(accountId, update.file)
+                }
+                is TdUpdate.FileGenerationStart -> {
+                    handleFileGeneration(accountId, update)
+                }
+                is TdUpdate.MessageSendSucceeded -> {
+                    val msg = update.message
+                    val file = msg.file
+                    if (file != null) {
+                        upsertMessageFile(accountId, msg.chatId, msg.id, msg.dateMillis, file)
+                        recomputeFolderStats(accountId, msg.chatId, msg.dateMillis)
+                    }
+                }
+                is TdUpdate.MessageSendFailed -> {
+                    // Handled via TransferWorker / TransferDao tracking
+                }
+            }
+        }
+    }
+
+    private suspend fun handleAuthUpdate(accountId: Long, state: TdAuthState) {
+        val handle = activeClient ?: return
+        when (state) {
+            TdAuthState.WaitTdlibParameters -> {
+                val baseDir = getAccountStorageDir(accountId)
+                val dbDir = File(baseDir, "db").apply { mkdirs() }.absolutePath
+                val filesDir = File(baseDir, "files").apply { mkdirs() }.absolutePath
+                val currentPrefs = prefs.preferences.first()
+                if (!currentPrefs.hasValidTelegramCredentials) {
+                    closeCurrentClientInternal()
+                    _authState.value = AuthState.MissingApiCredentials
+                    return
+                }
+                val apiId = currentPrefs.telegramApiId
+                val apiHash = currentPrefs.telegramApiHash.trim()
+                runCatching {
+                    bridge.send(handle, bridge.buildSetTdlibParameters(dbDir, filesDir, apiId, apiHash))
+                }.onFailure {
+                    _authState.value = AuthState.Error(it.message ?: "Failed to configure TDLib parameters")
+                }
+            }
+            TdAuthState.WaitEncryptionKey -> Unit
+            TdAuthState.WaitPhoneNumber -> {
+                _authState.value = AuthState.WaitingPhoneNumber
+            }
+            is TdAuthState.WaitCode -> {
+                _authState.value = AuthState.WaitingCode(
+                    phoneNumber = currentPhoneNumber,
+                    codeLength = state.codeLength,
+                    nextTypeLabel = state.nextType
+                )
+            }
+            is TdAuthState.WaitPassword -> {
+                _authState.value = AuthState.WaitingPassword(state.hint)
+            }
+            TdAuthState.Ready -> {
+                val me = runCatching {
+                    bridge.parseUser(bridge.send(handle, bridge.buildGetMe()))
+                }.getOrNull()
+                if (me != null) {
+                    currentUserId = me.id
+                    val existing = accountDao.getById(accountId)
+                    if (existing != null) {
+                        accountDao.update(
+                            existing.copy(
+                                phone = me.phoneNumber.ifBlank { currentPhoneNumber },
+                                name = me.fullName,
+                                username = me.username,
+                                tdlibUserId = me.id,
+                                current = true
+                            )
+                        )
+                    }
+                    _authState.value = AuthState.Ready(
+                        accountId = accountId,
+                        tdlibUserId = me.id,
+                        displayName = me.fullName,
+                        phone = me.phoneNumber.ifBlank { currentPhoneNumber }
+                    )
+                } else {
+                    _authState.value = AuthState.Ready(
+                        accountId = accountId,
+                        tdlibUserId = currentUserId,
+                        displayName = "Telegram Vault",
+                        phone = currentPhoneNumber
+                    )
+                }
+                refreshChats(accountId)
+            }
+            TdAuthState.Closing -> Unit
+            TdAuthState.Closed -> {
+                if (activeAccountId == accountId) {
+                    _authState.value = AuthState.LoggedOut
+                }
+            }
+        }
+    }
+
+    private suspend fun upsertChatFolder(accountId: Long, chat: TdChat) {
+        val isSavedMessages = chat.isPrivateUserChat && (currentUserId == 0L || chat.privateUserId == currentUserId)
+        if (chat.isPrivateUserChat && !isSavedMessages) {
+            // Skip 1:1 chats with other users; Teledruvw focuses on Saved Messages, Groups, Supergroups, and Channels
+            return
+        }
+        val effectiveType = if (isSavedMessages) FolderType.SAVED_MESSAGES else chat.type
+        val displayTitle = if (isSavedMessages) "Saved Messages" else chat.title.ifBlank { "Untitled Folder" }
+        val existing = folderDao.getFolder(accountId, chat.id)
+
+        val entity = FolderEntity(
+            id = existing?.id ?: 0L,
+            accountId = accountId,
+            chatId = chat.id,
+            name = displayTitle,
+            type = effectiveType.name,
+            memberCount = existing?.memberCount ?: if (effectiveType == FolderType.SAVED_MESSAGES) 1 else 0,
+            unreadCount = chat.unreadCount,
+            fileCount = existing?.fileCount ?: 0,
+            totalBytes = existing?.totalBytes ?: 0L,
+            latestThumbnailPath = chat.lastMessage?.file?.thumbnailPath ?: existing?.latestThumbnailPath,
+            latestFileMime = chat.lastMessage?.file?.mime ?: existing?.latestFileMime,
+            lastUpdated = maxOf(existing?.lastUpdated ?: 0L, chat.lastMessage?.dateMillis ?: System.currentTimeMillis()),
+            archived = existing?.archived ?: false
+        )
+        folderDao.upsert(entity)
+
+        chat.lastMessage?.let { msg ->
+            msg.file?.let { file ->
+                upsertMessageFile(accountId, chat.id, msg.id, msg.dateMillis, file)
+                recomputeFolderStats(accountId, chat.id, msg.dateMillis)
+            }
+        }
+    }
+
+    suspend fun upsertMessageFile(
+        accountId: Long,
+        chatId: Long,
+        messageId: Long,
+        dateMillis: Long,
+        file: TdMessageFile
+    ) {
+        val existing = fileDao.getByMessage(accountId, chatId, messageId)
+        val state = when {
+            file.isDownloaded && !file.localPath.isNullOrBlank() -> FileTransferState.DOWNLOADED
+            existing?.state == FileTransferState.DOWNLOADING.name -> FileTransferState.DOWNLOADING
+            else -> FileTransferState.REMOTE
+        }
+        fileDao.upsert(
+            FileEntity(
+                id = existing?.id ?: 0L,
+                accountId = accountId,
+                chatId = chatId,
+                messageId = messageId,
+                fileId = file.fileId,
+                name = file.name,
+                mime = file.mime,
+                size = file.size,
+                date = dateMillis,
+                isStarred = existing?.isStarred ?: false,
+                localPath = file.localPath ?: existing?.localPath,
+                thumbnailPath = file.thumbnailPath ?: existing?.thumbnailPath,
+                state = state.name
+            )
+        )
+        if (file.thumbnailFileId != null && file.thumbnailPath == null) {
+            activeClient?.let { handle ->
+                runCatching { bridge.send(handle, bridge.buildDownloadFile(file.thumbnailFileId, priority = 8)) }
+            }
+        }
+    }
+
+    private suspend fun maybeAutoDownloadFile(accountId: Long, file: TdMessageFile) {
+        if (file.isDownloaded || !file.localPath.isNullOrBlank()) return
+        val currentPrefs = prefs.preferences.first()
+        if (!currentPrefs.autoDownloadEnabled) return
+        if (currentPrefs.wifiOnlyDownloads && !networkMonitor.isOnWifiOrUnmetered()) return
+
+        val shouldDownload = when (CloudFile.categorizeMimeAndName(file.mime, file.name)) {
+            FileCategory.IMAGES -> currentPrefs.autoDownloadImages
+            FileCategory.VIDEOS -> currentPrefs.autoDownloadVideos
+            FileCategory.DOCUMENTS -> currentPrefs.autoDownloadDocuments
+            else -> false
+        }
+        if (shouldDownload) {
+            runCatching { startDownloadFile(accountId, file.fileId) }
+        }
+    }
+
+    suspend fun recomputeFolderStats(accountId: Long, chatId: Long, latestDate: Long) {
+        val count = fileDao.countInFolder(accountId, chatId)
+        val totalSize = fileDao.sumSizeInFolder(accountId, chatId)
+        val latest = fileDao.getAllInFolder(accountId, chatId).firstOrNull()
+        folderDao.updateStats(
+            accountId = accountId,
+            chatId = chatId,
+            fileCount = count,
+            totalBytes = totalSize,
+            latestThumb = latest?.thumbnailPath ?: latest?.localPath?.takeIf { latest.mime.startsWith("image/") },
+            latestMime = latest?.mime,
+            lastUpdated = maxOf(latestDate, latest?.date ?: 0L)
+        )
+    }
+
+    private suspend fun handleFileProgressUpdate(accountId: Long, file: TdFileInfo) {
+        if (file.isDownloadingCompleted && !file.localPath.isNullOrBlank()) {
+            fileDao.updateFileDownloadState(
+                accountId = accountId,
+                fileId = file.id,
+                localPath = file.localPath,
+                state = FileTransferState.DOWNLOADED.name
+            )
+            fileDao.updateThumbnailPath(accountId, file.id, file.localPath)
+        } else if (file.isDownloadingActive) {
+            fileDao.updateFileDownloadState(
+                accountId = accountId,
+                fileId = file.id,
+                localPath = file.localPath,
+                state = FileTransferState.DOWNLOADING.name
+            )
+        }
+
+        val transfer = transferDao.findActiveDownload(accountId, file.id) ?: return
+        val total = file.effectiveSize.coerceAtLeast(1L)
+        val done = file.downloadedSize.coerceAtLeast(0L)
+        val now = System.currentTimeMillis()
+        val prev = speedTrackers[file.id]
+        val speed = if (prev != null && now > prev.second) {
+            ((done - prev.first).coerceAtLeast(0L) * 1000L) / (now - prev.second)
+        } else {
+            0L
+        }
+        speedTrackers[file.id] = done to now
+
+        if (file.isDownloadingCompleted && !file.localPath.isNullOrBlank()) {
+            speedTrackers.remove(file.id)
+            transferDao.updateProgress(
+                id = transfer.id,
+                state = TransferState.DONE.name,
+                progress = 1f,
+                bytesDone = total,
+                bytesTotal = total,
+                speed = 0L,
+                localPath = file.localPath,
+                error = null
+            )
+        } else if (file.isDownloadingActive) {
+            transferDao.updateProgress(
+                id = transfer.id,
+                state = TransferState.RUNNING.name,
+                progress = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f),
+                bytesDone = done,
+                bytesTotal = total,
+                speed = speed,
+                localPath = file.localPath,
+                error = null
+            )
+        }
+    }
+
+    private suspend fun handleFileGeneration(accountId: Long, gen: TdUpdate.FileGenerationStart) {
+        val handle = ensureClient(accountId) ?: return
+        val result = runCatching {
+            val src = File(gen.originalPath)
+            val dst = File(gen.destinationPath)
+            if (src.exists()) {
+                dst.parentFile?.mkdirs()
+                src.copyTo(dst, overwrite = true)
+            }
+        }
+        val errMsg = result.exceptionOrNull()?.message
+        runCatching { bridge.send(handle, bridge.buildFinishFileGeneration(gen.generationId, errMsg)) }
+    }
+}

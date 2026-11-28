@@ -1,0 +1,164 @@
+package com.example.presentation.home
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.domain.model.Account
+import com.example.domain.model.CloudFile
+import com.example.domain.model.Folder
+import com.example.domain.model.StorageStats
+import com.example.domain.repository.AccountRepository
+import com.example.domain.repository.FileRepository
+import com.example.domain.repository.FolderRepository
+import com.example.util.NetworkMonitor
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class HomeViewModel @Inject constructor(
+    private val accountRepository: AccountRepository,
+    private val folderRepository: FolderRepository,
+    private val fileRepository: FileRepository,
+    networkMonitor: NetworkMonitor
+) : ViewModel() {
+
+    val accounts: StateFlow<List<Account>> = accountRepository.observeAccounts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val currentAccount: StateFlow<Account?> = accountRepository.observeCurrentAccount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _showArchived = MutableStateFlow(false)
+    val showArchived: StateFlow<Boolean> = _showArchived.asStateFlow()
+
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    private val _statusMessage = MutableStateFlow<String?>(null)
+    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    private val _storageStats = MutableStateFlow<StorageStats?>(null)
+    val storageStats: StateFlow<StorageStats?> = _storageStats.asStateFlow()
+
+    val folders: StateFlow<List<Folder>> = combine(
+        currentAccount,
+        _showArchived,
+        _searchQuery
+    ) { account, includeArchived, query ->
+        Triple(account?.id ?: -1L, includeArchived, query)
+    }.flatMapLatest { (accountId, includeArchived, query) ->
+        if (accountId <= 0L) {
+            flowOf(emptyList())
+        } else {
+            folderRepository.observeFolders(accountId, includeArchived).combine(flowOf(query)) { list, q ->
+                if (q.isBlank()) list else list.filter { it.name.contains(q.trim(), ignoreCase = true) }
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val globalSearchFiles: StateFlow<List<CloudFile>> = _searchQuery
+        .flatMapLatest { query ->
+            if (query.trim().length < 2) flowOf(emptyList()) else fileRepository.searchGlobalFiles(query)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun onSearchQueryChange(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun toggleShowArchived() {
+        _showArchived.value = !_showArchived.value
+    }
+
+    fun refreshFolders() {
+        val accId = currentAccount.value?.id ?: return
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            folderRepository.refreshFolders(accId)
+            _isRefreshing.value = false
+        }
+    }
+
+    fun createFolder(name: String, asChannel: Boolean) {
+        val accId = currentAccount.value?.id ?: return
+        viewModelScope.launch {
+            folderRepository.createFolder(accId, name, asChannel)
+                .onSuccess { _statusMessage.value = "Created folder \"${it.name}\"" }
+                .onFailure { _statusMessage.value = it.message ?: "Failed to create folder" }
+        }
+    }
+
+    fun renameFolder(chatId: Long, newName: String) {
+        val accId = currentAccount.value?.id ?: return
+        viewModelScope.launch {
+            folderRepository.renameFolder(accId, chatId, newName)
+                .onFailure { _statusMessage.value = it.message ?: "Rename failed" }
+        }
+    }
+
+    fun toggleArchiveFolder(folder: Folder) {
+        viewModelScope.launch {
+            folderRepository.setFolderArchived(folder.accountId, folder.chatId, !folder.archived)
+        }
+    }
+
+    fun deleteFolder(folder: Folder) {
+        viewModelScope.launch {
+            folderRepository.deleteFolder(folder.accountId, folder.chatId)
+                .onFailure { _statusMessage.value = it.message ?: "Delete failed" }
+        }
+    }
+
+    fun switchAccount(accountId: Long) {
+        viewModelScope.launch {
+            accountRepository.switchAccount(accountId)
+        }
+    }
+
+    fun addNewAccount(onReadyForLogin: () -> Unit) {
+        viewModelScope.launch {
+            accountRepository.startNewAccountLogin()
+            onReadyForLogin()
+        }
+    }
+
+    fun removeAccount(accountId: Long, onLoggedOutToLogin: () -> Unit) {
+        viewModelScope.launch {
+            accountRepository.logoutAccount(accountId)
+            if (accounts.value.size <= 1) {
+                onLoggedOutToLogin()
+            }
+        }
+    }
+
+    fun loadStorageStats() {
+        val accId = currentAccount.value?.id ?: return
+        viewModelScope.launch {
+            _storageStats.value = folderRepository.getStorageStats(accId)
+        }
+    }
+
+    fun dismissStorageStats() {
+        _storageStats.value = null
+    }
+
+    fun clearStatusMessage() {
+        _statusMessage.value = null
+    }
+}

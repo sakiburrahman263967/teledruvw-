@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">Teledruvw</string>
+    <string name="shortcut_new_folder_short">New Folder</string>
+    <string name="shortcut_new_folder_long">Create a new cloud folder</string>
+    <string name="shortcut_transfers_short">Transfers</string>
+    <string name="shortcut_transfers_long">View active and queued transfers</string>
+    <string name="widget_description">Quick upload and Telegram cloud storage usage</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_net_merge_hint">Tip: Use a Net-Merge app (Wi-Fi + mobile data link aggregation) alongside Teledruvw for faster parallel transfer speeds.</string>
+    <string name="settings_about_disclaimer">Personal use only. Not for bulk commercial storage. Telegram ToS applies.</string>
+</resources>
