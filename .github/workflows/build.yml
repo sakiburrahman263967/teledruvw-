@@ -44,6 +44,9 @@ jobs:
       - name: Build Debug APK
         run: gradle :app:assembleDebug --no-daemon
 
+      - name: Build Release APK (R8)
+        run: gradle :app:assembleRelease --no-daemon -Pandroid.injected.signing.store.file=$PWD/debug.keystore -Pandroid.injected.signing.store.password=android -Pandroid.injected.signing.key.alias=androiddebugkey -Pandroid.injected.signing.key.password=android
+
       - name: Run Unit Tests
         continue-on-error: true
         run: gradle :app:testDebugUnitTest --no-daemon
@@ -56,5 +59,7 @@ jobs:
         with:
           tag_name: "v1.0.${{ github.run_number }}"
           name: "Teledruvw Release v1.0.${{ github.run_number }}"
-          body: "Automated release of Teledruvw. Download the APK below to install on your Android device."
-          files: "app/build/outputs/apk/debug/app-debug.apk"
+          body: "Automated release of Teledruvw. app-release.apk is the smaller R8-minified release build (recommended). app-debug.apk is the debug build. Download the APK below to install on your Android device."
+          files: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/release/app-release.apk
