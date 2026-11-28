@@ -58,7 +58,7 @@ jobs:
           GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
         with:
           tag_name: "v1.0.${{ github.run_number }}"
-          name: "Teledruvw Release v1.0.${{ github.run_number }}"
+          name: "Teledruvw v1.0.${{ github.run_number }}"
           body: "Automated release of Teledruvw. app-release.apk is the smaller R8-minified release build (recommended). app-debug.apk is the debug build. Download the APK below to install on your Android device."
           files: |
             app/build/outputs/apk/debug/app-debug.apk
