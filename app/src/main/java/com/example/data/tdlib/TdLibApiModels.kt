@@ -5,6 +5,7 @@ import com.example.domain.model.FolderType
 sealed interface TdUpdate {
     data class Authorization(val state: TdAuthState) : TdUpdate
     data class NewChat(val chat: TdChat) : TdUpdate
+    data class ChatRemoved(val chatId: Long) : TdUpdate
     data class ChatTitle(val chatId: Long, val title: String) : TdUpdate
     data class ChatUnreadCount(val chatId: Long, val unreadCount: Int) : TdUpdate
     data class ChatLastMessage(val chatId: Long, val lastMessage: TdMessage?) : TdUpdate

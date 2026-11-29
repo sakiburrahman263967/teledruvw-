@@ -61,6 +61,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.domain.model.Account
 import com.example.domain.model.AuthState
+import com.example.presentation.allgroups.AllGroupsScreen
 import com.example.presentation.camera.CameraCaptureSheet
 import com.example.presentation.favorites.FavoritesScreen
 import com.example.presentation.folder.FolderDetailScreen
@@ -445,6 +446,9 @@ fun TeledruvwNavHost(
                             onOpenFolder = { accountId, chatId ->
                                 navController.navigate(FolderDetailRoute(accountId, chatId))
                             },
+                            onOpenAllGroups = {
+                                navController.navigate(AllGroupsRoute)
+                            },
                             onOpenMediaViewer = { accId, cId, msgId ->
                                 navController.navigate(MediaViewerRoute(accId, cId, msgId))
                             },
@@ -452,6 +456,15 @@ fun TeledruvwNavHost(
                                 navController.navigate(LoginPhoneRoute) {
                                     popUpTo(0) { inclusive = true }
                                 }
+                            }
+                        )
+                    }
+
+                    composable<AllGroupsRoute> {
+                        AllGroupsScreen(
+                            onBack = { navController.popBackStack() },
+                            onOpenFolder = { accountId, chatId ->
+                                navController.navigate(FolderDetailRoute(accountId, chatId))
                             }
                         )
                     }

@@ -5,6 +5,7 @@ import com.example.data.db.dao.DownloadTaskDao
 import com.example.data.db.dao.FavoriteDao
 import com.example.data.db.dao.FileDao
 import com.example.data.db.dao.FolderDao
+import com.example.data.db.dao.MyFolderDao
 import com.example.data.db.dao.TransferDao
 import com.example.data.db.entity.AccountEntity
 import com.example.data.prefs.UserPreferencesDataStore
@@ -22,6 +23,7 @@ import javax.inject.Singleton
 class AccountRepositoryImpl @Inject constructor(
     private val accountDao: AccountDao,
     private val folderDao: FolderDao,
+    private val myFolderDao: MyFolderDao,
     private val fileDao: FileDao,
     private val favoriteDao: FavoriteDao,
     private val downloadTaskDao: DownloadTaskDao,
@@ -94,8 +96,10 @@ class AccountRepositoryImpl @Inject constructor(
         downloadTaskDao.deleteByAccount(accountId)
         transferDao.deleteByAccount(accountId)
         fileDao.deleteByAccount(accountId)
+        myFolderDao.deleteByAccount(accountId)
         folderDao.deleteByAccount(accountId)
         accountDao.deleteById(accountId)
+        prefs.clearSavedMessagesSeeded(accountId)
         tdLibManager.deleteAccountFiles(accountId)
 
         val remaining = accountDao.getAll().firstOrNull()

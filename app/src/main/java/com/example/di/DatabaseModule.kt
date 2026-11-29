@@ -11,6 +11,7 @@ import com.example.data.db.dao.DownloadTaskDao
 import com.example.data.db.dao.FavoriteDao
 import com.example.data.db.dao.FileDao
 import com.example.data.db.dao.FolderDao
+import com.example.data.db.dao.MyFolderDao
 import com.example.data.db.dao.TransferDao
 import dagger.Module
 import dagger.Provides
@@ -112,6 +113,26 @@ object DatabaseModule {
         }
     }
 
+    private val MIGRATION_2_3 = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `my_folders` (
+                    `accountId` INTEGER NOT NULL,
+                    `chatId` INTEGER NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    `sortOrder` INTEGER NOT NULL,
+                    `pinned` INTEGER NOT NULL,
+                    PRIMARY KEY(`accountId`, `chatId`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_my_folders_accountId_pinned_sortOrder` ON `my_folders` (`accountId`, `pinned`, `sortOrder`)"
+            )
+        }
+    }
+
     @Provides
     @Singleton
     fun provideDatabase(
@@ -133,7 +154,7 @@ object DatabaseModule {
             builder.openHelperFactory(SupportOpenHelperFactory(passphrase))
         }
         return builder
-            .addMigrations(MIGRATION_1_2)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }
@@ -155,4 +176,7 @@ object DatabaseModule {
 
     @Provides
     fun provideDownloadTaskDao(db: TeledruvwDatabase): DownloadTaskDao = db.downloadTaskDao()
+
+    @Provides
+    fun provideMyFolderDao(db: TeledruvwDatabase): MyFolderDao = db.myFolderDao()
 }

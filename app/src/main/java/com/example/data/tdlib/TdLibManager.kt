@@ -8,9 +8,11 @@ import com.example.data.db.dao.DownloadTaskDao
 import com.example.data.db.dao.FavoriteDao
 import com.example.data.db.dao.FileDao
 import com.example.data.db.dao.FolderDao
+import com.example.data.db.dao.MyFolderDao
 import com.example.data.db.entity.DownloadTaskState
 import com.example.data.db.entity.FileEntity
 import com.example.data.db.entity.FolderEntity
+import com.example.data.db.entity.MyFolderEntity
 import com.example.data.prefs.UserPreferencesDataStore
 import com.example.domain.model.AuthState
 import com.example.domain.model.CloudFile
@@ -52,6 +54,7 @@ class TdLibManager @Inject constructor(
     private val databaseKeyManager: DatabaseKeyManager,
     private val accountDao: AccountDao,
     private val folderDao: FolderDao,
+    private val myFolderDao: MyFolderDao,
     private val fileDao: FileDao,
     private val favoriteDao: FavoriteDao,
     private val downloadTaskDao: DownloadTaskDao,
@@ -194,8 +197,26 @@ class TdLibManager @Inject constructor(
                 runCatching {
                     val chatObj = bridge.send(handle, bridge.buildGetChat(chatId))
                     bridge.parseChat(chatObj)?.let { upsertChatFolder(accountId, it) }
+                }.onFailure { err ->
+                    pruneMissingChatIfNotFound(accountId, chatId, err)
                 }
             }
+        }
+        val myEntries = myFolderDao.getByAccount(accountId)
+        for (entry in myEntries) {
+            runCatching {
+                val chatObj = bridge.send(handle, bridge.buildGetChat(entry.chatId))
+                bridge.parseChat(chatObj)?.let { upsertChatFolder(accountId, it) }
+            }.onFailure { err ->
+                pruneMissingChatIfNotFound(accountId, entry.chatId, err)
+            }
+        }
+    }
+
+    private suspend fun pruneMissingChatIfNotFound(accountId: Long, chatId: Long, err: Throwable) {
+        if (err is TdApiException && (err.code == 400 || err.code == 404 || err.message.contains("not found", ignoreCase = true))) {
+            myFolderDao.delete(accountId, chatId)
+            folderDao.deleteFolder(accountId, chatId)
         }
     }
 
@@ -312,6 +333,16 @@ class TdLibManager @Inject constructor(
         val chat = bridge.parseChat(chatObj)
             ?: throw IllegalStateException("Unable to parse created Telegram chat")
         upsertChatFolder(accountId, chat)
+        val nextSortOrder = (myFolderDao.getMaxSortOrder(accountId) ?: 0) + 1
+        myFolderDao.upsert(
+            MyFolderEntity(
+                accountId = accountId,
+                chatId = chat.id,
+                createdAt = System.currentTimeMillis(),
+                sortOrder = nextSortOrder,
+                pinned = false
+            )
+        )
         return chat
     }
 
@@ -425,6 +456,10 @@ class TdLibManager @Inject constructor(
             when (update) {
                 is TdUpdate.Authorization -> handleAuthUpdate(accountId, gen, update.state)
                 is TdUpdate.NewChat -> upsertChatFolder(accountId, update.chat)
+                is TdUpdate.ChatRemoved -> {
+                    myFolderDao.delete(accountId, update.chatId)
+                    folderDao.deleteFolder(accountId, update.chatId)
+                }
                 is TdUpdate.ChatTitle -> folderDao.updateTitle(accountId, update.chatId, update.title)
                 is TdUpdate.ChatUnreadCount -> folderDao.updateUnreadCount(accountId, update.chatId, update.unreadCount)
                 is TdUpdate.ChatLastMessage -> {
@@ -609,6 +644,19 @@ class TdLibManager @Inject constructor(
             archived = existing?.archived ?: false
         )
         folderDao.upsert(entity)
+
+        if (isSavedMessages && !prefs.hasSeededSavedMessages(accountId)) {
+            myFolderDao.insertIgnore(
+                MyFolderEntity(
+                    accountId = accountId,
+                    chatId = chat.id,
+                    createdAt = System.currentTimeMillis(),
+                    sortOrder = 0,
+                    pinned = true
+                )
+            )
+            prefs.markSavedMessagesSeeded(accountId)
+        }
 
         chat.lastMessage?.let { msg ->
             msg.file?.let { file ->

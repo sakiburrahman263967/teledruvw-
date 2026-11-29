@@ -7,12 +7,14 @@ import com.example.data.db.dao.DownloadTaskDao
 import com.example.data.db.dao.FavoriteDao
 import com.example.data.db.dao.FileDao
 import com.example.data.db.dao.FolderDao
+import com.example.data.db.dao.MyFolderDao
 import com.example.data.db.dao.TransferDao
 import com.example.data.db.entity.AccountEntity
 import com.example.data.db.entity.DownloadTaskEntity
 import com.example.data.db.entity.FavoriteEntity
 import com.example.data.db.entity.FileEntity
 import com.example.data.db.entity.FolderEntity
+import com.example.data.db.entity.MyFolderEntity
 import com.example.data.db.entity.TransferEntity
 
 @Database(
@@ -22,9 +24,10 @@ import com.example.data.db.entity.TransferEntity
         FileEntity::class,
         TransferEntity::class,
         FavoriteEntity::class,
-        DownloadTaskEntity::class
+        DownloadTaskEntity::class,
+        MyFolderEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class TeledruvwDatabase : RoomDatabase() {
@@ -34,4 +37,5 @@ abstract class TeledruvwDatabase : RoomDatabase() {
     abstract fun transferDao(): TransferDao
     abstract fun favoriteDao(): FavoriteDao
     abstract fun downloadTaskDao(): DownloadTaskDao
+    abstract fun myFolderDao(): MyFolderDao
 }

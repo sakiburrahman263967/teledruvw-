@@ -151,6 +151,30 @@ class UserPreferencesDataStore @Inject constructor(
         }
     }
 
+    suspend fun hasSeededSavedMessages(accountId: Long): Boolean =
+        context.dataStore.data.map { it[booleanPreferencesKey("saved_messages_seeded_$accountId")] ?: false }.first()
+
+    suspend fun markSavedMessagesSeeded(accountId: Long) {
+        context.dataStore.edit { prefs ->
+            prefs[booleanPreferencesKey("saved_messages_seeded_$accountId")] = true
+        }
+    }
+
+    suspend fun clearSavedMessagesSeeded(accountId: Long) {
+        context.dataStore.edit { prefs ->
+            prefs.remove(booleanPreferencesKey("saved_messages_seeded_$accountId"))
+        }
+    }
+
+    fun observeOlderFoldersBannerDismissed(): Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_OLDER_FOLDERS_BANNER_DISMISSED] ?: false }
+
+    suspend fun setOlderFoldersBannerDismissed(dismissed: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_OLDER_FOLDERS_BANNER_DISMISSED] = dismissed
+        }
+    }
+
     companion object {
         private val KEY_ACTIVE_ACCOUNT_ID = longPreferencesKey("active_account_id")
         private val KEY_TELEGRAM_API_ID = intPreferencesKey("telegram_api_id")
@@ -167,5 +191,6 @@ class UserPreferencesDataStore @Inject constructor(
         private val KEY_AUTO_CLEANUP_DAYS = intPreferencesKey("auto_cleanup_days")
         private val KEY_BIOMETRIC_LOCK = booleanPreferencesKey("biometric_lock_enabled")
         private val KEY_CUSTOM_DOWNLOAD_URI = stringPreferencesKey("custom_download_tree_uri")
+        private val KEY_OLDER_FOLDERS_BANNER_DISMISSED = booleanPreferencesKey("older_folders_banner_dismissed")
     }
 }

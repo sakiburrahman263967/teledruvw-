@@ -15,18 +15,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,7 +59,12 @@ fun FolderCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
-    selected: Boolean = false
+    selected: Boolean = false,
+    showReorderControls: Boolean = false,
+    canMoveEarlier: Boolean = false,
+    canMoveLater: Boolean = false,
+    onMoveEarlier: (() -> Unit)? = null,
+    onMoveLater: (() -> Unit)? = null
 ) {
     val neu = LocalNeumorphicColors.current
     val typeIcon = when (folder.type) {
@@ -127,7 +136,7 @@ fun FolderCard(
                     )
                 }
 
-                // Selection checkmark (top-left)
+                // Selection checkmark or pin badge (top-left)
                 if (selected) {
                     Box(
                         modifier = Modifier
@@ -142,6 +151,25 @@ fun FolderCard(
                             contentDescription = "Selected folder",
                             tint = neu.waterPrimary,
                             modifier = Modifier.size(20.dp)
+                        )
+                    }
+                } else if (folder.isPinned) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (thumbFile != null) Color.Black.copy(alpha = 0.45f)
+                                else neu.surfaceElevated.copy(alpha = 0.9f)
+                            )
+                            .padding(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PushPin,
+                            contentDescription = "Pinned folder",
+                            tint = if (thumbFile != null) Color.White else neu.waterPrimary,
+                            modifier = Modifier.size(13.dp)
                         )
                     }
                 }
@@ -226,7 +254,36 @@ fun FolderCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = neu.waterPrimary
                 )
-                if (folder.archived) {
+                if (showReorderControls) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { onMoveEarlier?.invoke() },
+                            enabled = canMoveEarlier,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("reorder_earlier_${folder.chatId}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = "Move folder earlier",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { onMoveLater?.invoke() },
+                            enabled = canMoveLater,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("reorder_later_${folder.chatId}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Move folder later",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                } else if (folder.archived) {
                     Text(
                         text = "Archived",
                         style = MaterialTheme.typography.labelSmall,

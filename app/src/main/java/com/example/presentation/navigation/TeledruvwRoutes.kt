@@ -21,6 +21,9 @@ data object LoginPasswordRoute
 data class HomeRoute(val openNewFolder: Boolean = false)
 
 @Serializable
+data object AllGroupsRoute
+
+@Serializable
 data class FolderDetailRoute(val accountId: Long, val chatId: Long)
 
 @Serializable

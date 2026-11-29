@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -29,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.Folder
 import com.example.domain.model.FolderType
@@ -39,9 +42,10 @@ import com.example.presentation.ui.theme.TeledruvwPalette
 @Composable
 fun FolderActionsSheet(
     folder: Folder,
+    onTogglePin: () -> Unit,
     onRename: (String) -> Unit,
     onToggleArchive: () -> Unit,
-    onDelete: () -> Unit,
+    onRemoveFromMyFolders: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val neu = LocalNeumorphicColors.current
@@ -95,11 +99,22 @@ fun FolderActionsSheet(
                 text = folder.name,
                 style = MaterialTheme.typography.headlineSmall
             )
+            ActionRowCard(
+                icon = if (folder.isPinned) Icons.Outlined.PushPin else Icons.Filled.PushPin,
+                label = if (folder.isPinned) "Unpin Folder" else "Pin to Top",
+                tint = neu.waterPrimary,
+                onClick = {
+                    onTogglePin()
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("folder_action_pin")
+            )
             if (folder.type != FolderType.SAVED_MESSAGES) {
                 ActionRowCard(
                     icon = Icons.Filled.DriveFileRenameOutline,
                     label = "Rename Folder",
-                    onClick = { showRenameDialog = true }
+                    onClick = { showRenameDialog = true },
+                    modifier = Modifier.testTag("folder_action_rename")
                 )
             }
             ActionRowCard(
@@ -108,19 +123,19 @@ fun FolderActionsSheet(
                 onClick = {
                     onToggleArchive()
                     onDismiss()
-                }
+                },
+                modifier = Modifier.testTag("folder_action_archive")
             )
-            if (folder.type != FolderType.SAVED_MESSAGES) {
-                ActionRowCard(
-                    icon = Icons.Filled.DeleteOutline,
-                    label = "Delete / Leave Folder",
-                    tint = TeledruvwPalette.ErrorCoral,
-                    onClick = {
-                        onDelete()
-                        onDismiss()
-                    }
-                )
-            }
+            ActionRowCard(
+                icon = Icons.Filled.VisibilityOff,
+                label = "Remove from My Folders",
+                tint = TeledruvwPalette.WarningAmber,
+                onClick = {
+                    onRemoveFromMyFolders()
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("folder_action_remove_my_folders")
+            )
         }
     }
 }

@@ -6,12 +6,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,22 +24,24 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.filled.Unarchive
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -49,7 +53,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,6 +63,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -67,6 +72,7 @@ import com.example.domain.model.CloudFile
 import com.example.domain.model.FileCategory
 import com.example.domain.model.FileTransferState
 import com.example.domain.model.Folder
+import com.example.domain.model.MyFoldersSortOption
 import com.example.presentation.settings.StorageStatsDialog
 import com.example.presentation.ui.components.AccountSwitcherSheet
 import com.example.presentation.ui.components.CreateFolderDialog
@@ -76,6 +82,7 @@ import com.example.presentation.ui.components.FolderActionsSheet
 import com.example.presentation.ui.components.FolderCard
 import com.example.presentation.ui.components.NeumorphicButton
 import com.example.presentation.ui.components.NeumorphicCard
+import com.example.presentation.ui.components.NeumorphicChip
 import com.example.presentation.ui.components.NeumorphicIconButton
 import com.example.presentation.ui.components.NeumorphicTextField
 import com.example.presentation.ui.components.WaterBackground
@@ -86,12 +93,15 @@ import com.example.presentation.ui.theme.TeledruvwPalette
 fun HomeScreen(
     openCreateDialogImmediately: Boolean = false,
     onOpenFolder: (accountId: Long, chatId: Long) -> Unit,
+    onOpenAllGroups: () -> Unit,
     onOpenMediaViewer: (accountId: Long, chatId: Long, messageId: Long) -> Unit,
     onNavigateToLogin: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val neu = LocalNeumorphicColors.current
     val folders by viewModel.folders.collectAsStateWithLifecycle()
+    val hasUserAddedFolders by viewModel.hasUserAddedFolders.collectAsStateWithLifecycle()
+    val showOlderFoldersBanner by viewModel.showOlderFoldersBanner.collectAsStateWithLifecycle()
     val globalFiles by viewModel.globalSearchFiles.collectAsStateWithLifecycle()
     val activeTransfers by viewModel.activeTransfersByFileId.collectAsStateWithLifecycle()
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
@@ -99,6 +109,8 @@ fun HomeScreen(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val showArchived by viewModel.showArchived.collectAsStateWithLifecycle()
+    val sortOption by viewModel.sortOption.collectAsStateWithLifecycle()
+    val isReorderMode by viewModel.isReorderMode.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
@@ -110,11 +122,12 @@ fun HomeScreen(
     var showAccountSwitcher by remember { mutableStateOf(false) }
     var actionTargetFolder by remember { mutableStateOf<Folder?>(null) }
     var contextFile by remember { mutableStateOf<CloudFile?>(null) }
-    var showRemoveConfirmDialog by remember { mutableStateOf(false) }
 
     val inSelectionMode = selectedFolderIds.isNotEmpty()
     if (inSelectionMode) {
         BackHandler { viewModel.clearFolderSelection() }
+    } else if (isReorderMode) {
+        BackHandler { viewModel.toggleReorderMode() }
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -129,6 +142,7 @@ fun HomeScreen(
         folders.filter { selectedFolderIds.contains(it.chatId) }
     }
     val allSelectedArchived = selectedFolders.isNotEmpty() && selectedFolders.all { it.archived }
+    val showEmptyStarterCard = searchQuery.isBlank() && !hasUserAddedFolders
 
     WaterBackground {
         Scaffold(
@@ -217,9 +231,10 @@ fun HomeScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Teledruvw",
+                                        text = "My Folders",
                                         style = MaterialTheme.typography.headlineMedium,
-                                        color = MaterialTheme.colorScheme.onBackground
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.testTag("home_title")
                                     )
                                     Text(
                                         text = currentAccount?.let { "${it.name} • ${it.phone.ifBlank { "Vault" }}" }
@@ -229,26 +244,40 @@ fun HomeScreen(
                                     )
                                 }
 
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    NeumorphicIconButton(
-                                        icon = Icons.Filled.PieChart,
-                                        contentDescription = "Storage statistics",
-                                        onClick = viewModel::loadStorageStats,
-                                        modifier = Modifier.testTag("storage_stats_button")
-                                    )
-                                    NeumorphicIconButton(
-                                        icon = Icons.Filled.Archive,
-                                        contentDescription = "Toggle archived folders",
-                                        active = showArchived,
-                                        onClick = viewModel::toggleShowArchived,
-                                        modifier = Modifier.testTag("toggle_archived_button")
-                                    )
-                                    NeumorphicIconButton(
-                                        icon = Icons.Filled.Refresh,
-                                        contentDescription = "Sync folders",
-                                        onClick = viewModel::refreshFolders,
-                                        modifier = Modifier.testTag("refresh_folders_button")
-                                    )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    NeumorphicCard(
+                                        cornerRadius = 16.dp,
+                                        onClick = {
+                                            viewModel.dismissOlderFoldersBanner()
+                                            onOpenAllGroups()
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("open_all_groups_button")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Groups,
+                                                contentDescription = "Open All Groups",
+                                                tint = neu.waterPrimary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "All Groups",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = neu.waterPrimary,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+
                                     NeumorphicIconButton(
                                         icon = Icons.Filled.SwitchAccount,
                                         contentDescription = "Switch Telegram account",
@@ -293,12 +322,12 @@ fun HomeScreen(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
 
                         NeumorphicTextField(
                             value = searchQuery,
                             onValueChange = viewModel::onSearchQueryChange,
-                            placeholder = "Search folders & files across accounts...",
+                            placeholder = "Search My Folders & files...",
                             leadingIcon = Icons.Filled.Search,
                             trailingContent = {
                                 if (searchQuery.isNotEmpty()) {
@@ -313,12 +342,111 @@ fun HomeScreen(
                             modifier = Modifier.testTag("home_search_input")
                         )
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // Sort, Reorder, Archived, Sync & Stats controls
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            MyFoldersSortOption.entries.forEach { option ->
+                                NeumorphicChip(
+                                    label = option.label,
+                                    selected = sortOption == option,
+                                    onClick = { viewModel.setSortOption(option) },
+                                    modifier = Modifier.testTag("sort_chip_${option.name}")
+                                )
+                            }
+                            if (folders.size > 1) {
+                                NeumorphicChip(
+                                    label = if (isReorderMode) "Done" else "Reorder",
+                                    selected = isReorderMode,
+                                    onClick = viewModel::toggleReorderMode,
+                                    modifier = Modifier.testTag("reorder_folders_chip")
+                                )
+                            }
+                            NeumorphicChip(
+                                label = "Archived",
+                                selected = showArchived,
+                                onClick = viewModel::toggleShowArchived,
+                                modifier = Modifier.testTag("toggle_archived_button")
+                            )
+                            NeumorphicIconButton(
+                                icon = Icons.Filled.Refresh,
+                                contentDescription = "Sync folders",
+                                onClick = viewModel::refreshFolders,
+                                modifier = Modifier.testTag("refresh_folders_button")
+                            )
+                            NeumorphicIconButton(
+                                icon = Icons.Filled.PieChart,
+                                contentDescription = "Storage statistics",
+                                onClick = viewModel::loadStorageStats,
+                                modifier = Modifier.testTag("storage_stats_button")
+                            )
+                        }
+
+                        // One-time banner for older groups moved to All Groups
+                        AnimatedVisibility(visible = showOlderFoldersBanner && !inSelectionMode) {
+                            Column {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                NeumorphicCard(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("older_folders_banner"),
+                                    cornerRadius = 16.dp,
+                                    onClick = {
+                                        viewModel.dismissOlderFoldersBanner()
+                                        onOpenAllGroups()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Groups,
+                                            contentDescription = null,
+                                            tint = neu.waterPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = "Your older folders moved to All Groups. Tap to add them.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = viewModel::dismissOlderFoldersBanner,
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .testTag("dismiss_older_folders_banner")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = "Dismiss banner",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
 
                         if (folders.isEmpty() && globalFiles.isEmpty()) {
-                            EmptyFoldersState(
+                            EmptyMyFoldersState(
                                 isSearching = searchQuery.isNotBlank(),
                                 onCreateFolder = { showCreateFolder = true },
+                                onOpenAllGroups = {
+                                    viewModel.dismissOlderFoldersBanner()
+                                    onOpenAllGroups()
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                         } else {
@@ -329,15 +457,20 @@ fun HomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                items(folders, key = { "${it.accountId}_${it.chatId}" }) { folder ->
+                                itemsIndexed(folders, key = { _, it -> "${it.accountId}_${it.chatId}" }) { idx, folder ->
                                     val isSelected = selectedFolderIds.contains(folder.chatId)
                                     FolderCard(
                                         folder = folder,
                                         selected = isSelected,
+                                        showReorderControls = isReorderMode && !inSelectionMode,
+                                        canMoveEarlier = idx > 0,
+                                        canMoveLater = idx < folders.lastIndex,
+                                        onMoveEarlier = { viewModel.moveFolderByDelta(folder.chatId, -1) },
+                                        onMoveLater = { viewModel.moveFolderByDelta(folder.chatId, 1) },
                                         onClick = {
                                             if (inSelectionMode) {
                                                 viewModel.toggleFolderSelection(folder.chatId)
-                                            } else {
+                                            } else if (!isReorderMode) {
                                                 onOpenFolder(folder.accountId, folder.chatId)
                                             }
                                         },
@@ -345,6 +478,18 @@ fun HomeScreen(
                                             viewModel.toggleFolderSelection(folder.chatId)
                                         }
                                     )
+                                }
+
+                                if (showEmptyStarterCard && !inSelectionMode) {
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        EmptyMyFoldersStarterCard(
+                                            onCreateFolder = { showCreateFolder = true },
+                                            onOpenAllGroups = {
+                                                viewModel.dismissOlderFoldersBanner()
+                                                onOpenAllGroups()
+                                            }
+                                        )
+                                    }
                                 }
 
                                 if (globalFiles.isNotEmpty()) {
@@ -356,11 +501,11 @@ fun HomeScreen(
                                             modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
                                         )
                                     }
-                                    items(
+                                    itemsIndexed(
                                         items = globalFiles,
-                                        key = { "global_${it.id}" },
-                                        span = { GridItemSpan(maxLineSpan) }
-                                    ) { file: CloudFile ->
+                                        key = { _, it -> "global_${it.id}" },
+                                        span = { _, _ -> GridItemSpan(maxLineSpan) }
+                                    ) { _, file: CloudFile ->
                                         val transfer = activeTransfers[file.fileId] ?: activeTransfers[file.messageId.toInt()]
                                         FileListItemCard(
                                             file = file,
@@ -426,56 +571,28 @@ fun HomeScreen(
                             }
 
                             OutlinedButton(
-                                onClick = { showRemoveConfirmDialog = true },
+                                onClick = viewModel::removeSelectedFromMyFolders,
                                 colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = TeledruvwPalette.ErrorCoral
+                                    contentColor = TeledruvwPalette.WarningAmber
                                 ),
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("multiselect_remove_button")
+                                    .weight(1.25f)
+                                    .height(50.dp)
+                                    .testTag("multiselect_remove_my_folders_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.DeleteOutline,
+                                    imageVector = Icons.Filled.VisibilityOff,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Leave / Remove")
+                                Text("Remove from My Folders")
                             }
                         }
                     }
                 }
             }
         }
-    }
-
-    if (showRemoveConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showRemoveConfirmDialog = false },
-            containerColor = neu.base,
-            title = { Text("Leave & Remove Folders?") },
-            text = {
-                Text(
-                    "Remove ${selectedFolderIds.size} selected folder(s)? Teledruvw will leave those Telegram groups/channels and remove their local cache. Saved Messages will be skipped."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showRemoveConfirmDialog = false
-                        viewModel.removeSelectedFolders()
-                    }
-                ) {
-                    Text("Leave / Remove", color = TeledruvwPalette.ErrorCoral)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRemoveConfirmDialog = false }) {
-                    Text("Cancel")
-                }
-            }
-        )
     }
 
     if (showCreateFolder) {
@@ -509,6 +626,10 @@ fun HomeScreen(
     actionTargetFolder?.let { folder ->
         FolderActionsSheet(
             folder = folder,
+            onTogglePin = {
+                viewModel.togglePinFolder(folder)
+                viewModel.clearFolderSelection()
+            },
             onRename = { newName ->
                 viewModel.renameFolder(folder.chatId, newName)
                 viewModel.clearFolderSelection()
@@ -517,8 +638,8 @@ fun HomeScreen(
                 viewModel.toggleArchiveFolder(folder)
                 viewModel.clearFolderSelection()
             },
-            onDelete = {
-                viewModel.deleteFolder(folder)
+            onRemoveFromMyFolders = {
+                viewModel.removeFromMyFolders(folder)
                 viewModel.clearFolderSelection()
             },
             onDismiss = { actionTargetFolder = null }
@@ -550,49 +671,122 @@ fun HomeScreen(
 }
 
 @Composable
-private fun EmptyFoldersState(
+private fun EmptyMyFoldersState(
     isSearching: Boolean,
     onCreateFolder: () -> Unit,
+    onOpenAllGroups: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        NeumorphicCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            cornerRadius = 24.dp,
-            contentPadding = PaddingValues(24.dp)
+        if (isSearching) {
+            NeumorphicCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                cornerRadius = 24.dp,
+                contentPadding = PaddingValues(24.dp)
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = LocalNeumorphicColors.current.waterPrimary,
+                        modifier = Modifier.size(40.dp)
+                    )
+                    Text(
+                        text = "No matching folders or files",
+                        style = MaterialTheme.typography.titleLarge,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Try a different keyword or browse All Groups.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            EmptyMyFoldersStarterCard(
+                onCreateFolder = onCreateFolder,
+                onOpenAllGroups = onOpenAllGroups,
+                modifier = Modifier.padding(12.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyMyFoldersStarterCard(
+    onCreateFolder: () -> Unit,
+    onOpenAllGroups: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val neu = LocalNeumorphicColors.current
+    NeumorphicCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("my_folders_empty_card"),
+        cornerRadius = 24.dp,
+        contentPadding = PaddingValues(22.dp)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
+            Icon(
+                imageVector = Icons.Filled.Add,
+                contentDescription = null,
+                tint = neu.waterPrimary,
+                modifier = Modifier.size(36.dp)
+            )
+            Text(
+                text = "Your personal drive is ready",
+                style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "Create a private Telegram folder or pick any existing group from All Groups.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            NeumorphicButton(
+                onClick = onCreateFolder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("empty_create_folder_button")
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Add,
+                    imageVector = Icons.Filled.CreateNewFolder,
                     contentDescription = null,
-                    tint = LocalNeumorphicColors.current.waterPrimary,
-                    modifier = Modifier.size(40.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
                 )
-                Text(
-                    text = if (isSearching) "No matching folders or files" else "No cloud folders yet",
-                    style = MaterialTheme.typography.titleLarge
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Create your first folder", color = Color.White)
+            }
+            OutlinedButton(
+                onClick = onOpenAllGroups,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("empty_add_existing_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Groups,
+                    contentDescription = null,
+                    tint = neu.waterPrimary,
+                    modifier = Modifier.size(18.dp)
                 )
-                Text(
-                    text = if (isSearching) {
-                        "Try a different keyword or sync your Telegram chats."
-                    } else {
-                        "Tap New Folder to create a private Telegram group or channel for your files."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (!isSearching) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    NeumorphicButton(onClick = onCreateFolder) {
-                        Text("Create First Folder", color = Color.White)
-                    }
-                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Add an existing group", color = neu.waterPrimary)
             }
         }
     }

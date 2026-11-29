@@ -126,4 +126,37 @@ class ExampleUnitTest {
         assertEquals(FileCategory.DOCUMENTS, domain.category)
         assertEquals("Tools", domain.folderName)
     }
+
+    @Test
+    fun myFolderEntity_andFolderDefaults_preservePinAndOrder() {
+        val entry = com.example.data.db.entity.MyFolderEntity(
+            accountId = 1L,
+            chatId = 99L,
+            createdAt = 1000L,
+            sortOrder = 0,
+            pinned = true
+        )
+        assertEquals(1L, entry.accountId)
+        assertEquals(99L, entry.chatId)
+        assertTrue(entry.pinned)
+
+        val folder = com.example.domain.model.Folder(
+            id = 1L,
+            accountId = 1L,
+            chatId = 99L,
+            name = "Saved Messages",
+            type = com.example.domain.model.FolderType.SAVED_MESSAGES,
+            memberCount = 1,
+            unreadCount = 0,
+            fileCount = 3,
+            totalBytes = 4096L,
+            lastUpdated = 5000L,
+            isInMyFolders = true,
+            isPinned = true,
+            sortOrder = 0
+        )
+        assertTrue(folder.isInMyFolders)
+        assertTrue(folder.isPinned)
+        assertEquals(3, com.example.domain.model.MyFoldersSortOption.entries.size)
+    }
 }

@@ -7,6 +7,7 @@ import com.example.domain.model.Account
 import com.example.domain.model.CloudFile
 import com.example.domain.model.Folder
 import com.example.domain.model.FolderType
+import com.example.domain.model.MyFoldersSortOption
 import com.example.domain.model.StorageStats
 import com.example.domain.model.TransferItem
 import com.example.domain.model.TransferState
@@ -58,6 +59,12 @@ class HomeViewModel @Inject constructor(
     private val _showArchived = MutableStateFlow(false)
     val showArchived: StateFlow<Boolean> = _showArchived.asStateFlow()
 
+    private val _sortOption = MutableStateFlow(MyFoldersSortOption.MANUAL)
+    val sortOption: StateFlow<MyFoldersSortOption> = _sortOption.asStateFlow()
+
+    private val _isReorderMode = MutableStateFlow(false)
+    val isReorderMode: StateFlow<Boolean> = _isReorderMode.asStateFlow()
+
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
@@ -73,18 +80,67 @@ class HomeViewModel @Inject constructor(
     val folders: StateFlow<List<Folder>> = combine(
         currentAccount,
         _showArchived,
-        _searchQuery
-    ) { account, includeArchived, query ->
-        Triple(account?.id ?: -1L, includeArchived, query)
-    }.flatMapLatest { (accountId, includeArchived, query) ->
-        if (accountId <= 0L) {
+        _searchQuery,
+        _sortOption
+    ) { account, includeArchived, query, sort ->
+        DataQueryParams(account?.id ?: -1L, includeArchived, query, sort)
+    }.flatMapLatest { params ->
+        if (params.accountId <= 0L) {
             flowOf(emptyList())
         } else {
-            folderRepository.observeFolders(accountId, includeArchived).combine(flowOf(query)) { list, q ->
-                if (q.isBlank()) list else list.filter { it.name.contains(q.trim(), ignoreCase = true) }
+            folderRepository.observeMyFolders(params.accountId, params.includeArchived).map { list ->
+                val filtered = if (params.query.isBlank()) {
+                    list
+                } else {
+                    val q = params.query.trim()
+                    list.filter { it.name.contains(q, ignoreCase = true) }
+                }
+                when (params.sort) {
+                    MyFoldersSortOption.MANUAL -> filtered.sortedWith(
+                        compareByDescending<Folder> { it.isPinned }
+                            .thenBy { it.sortOrder }
+                            .thenByDescending { it.addedToMyFoldersAt }
+                    )
+                    MyFoldersSortOption.RECENT -> filtered.sortedWith(
+                        compareByDescending<Folder> { it.isPinned }
+                            .thenByDescending { it.lastUpdated }
+                            .thenBy { it.name.lowercase() }
+                    )
+                    MyFoldersSortOption.NAME -> filtered.sortedWith(
+                        compareByDescending<Folder> { it.isPinned }
+                            .thenBy { it.name.lowercase() }
+                    )
+                }
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val hasUserAddedFolders: StateFlow<Boolean> = currentAccount
+        .flatMapLatest { account ->
+            if (account == null || account.id <= 0L) {
+                flowOf(false)
+            } else {
+                folderRepository.observeMyFolders(account.id, includeArchived = true).map { list ->
+                    list.any { it.type != FolderType.SAVED_MESSAGES }
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val showOlderFoldersBanner: StateFlow<Boolean> = combine(
+        currentAccount,
+        prefs.observeOlderFoldersBannerDismissed()
+    ) { account, dismissed ->
+        Pair(account?.id ?: -1L, dismissed)
+    }.flatMapLatest { (accountId, dismissed) ->
+        if (dismissed || accountId <= 0L) {
+            flowOf(false)
+        } else {
+            folderRepository.observeFolders(accountId, includeArchived = true).map { all ->
+                all.any { it.type != FolderType.SAVED_MESSAGES && !it.isInMyFolders }
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     val globalSearchFiles: StateFlow<List<CloudFile>> = _searchQuery
         .flatMapLatest { query ->
@@ -102,6 +158,50 @@ class HomeViewModel @Inject constructor(
                 }.associateBy { if (it.fileId != 0) it.fileId else it.messageId.toInt() }
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    fun dismissOlderFoldersBanner() {
+        viewModelScope.launch {
+            prefs.setOlderFoldersBannerDismissed(true)
+        }
+    }
+
+    fun setSortOption(option: MyFoldersSortOption) {
+        _sortOption.value = option
+        if (option != MyFoldersSortOption.MANUAL) {
+            _isReorderMode.value = false
+        }
+    }
+
+    fun toggleReorderMode() {
+        val next = !_isReorderMode.value
+        _isReorderMode.value = next
+        if (next) {
+            _sortOption.value = MyFoldersSortOption.MANUAL
+        }
+    }
+
+    fun moveFolderByDelta(chatId: Long, delta: Int) {
+        val accId = currentAccount.value?.id ?: return
+        val currentList = folders.value
+        val index = currentList.indexOfFirst { it.chatId == chatId }
+        if (index == -1) return
+        val targetIndex = index + delta
+        if (targetIndex !in currentList.indices) return
+
+        val mutable = currentList.toMutableList()
+        val moved = mutable.removeAt(index)
+        mutable.add(targetIndex, moved)
+        viewModelScope.launch {
+            _sortOption.value = MyFoldersSortOption.MANUAL
+            folderRepository.reorderMyFolders(accId, mutable.map { it.chatId })
+        }
+    }
+
+    fun togglePinFolder(folder: Folder) {
+        viewModelScope.launch {
+            folderRepository.setMyFolderPinned(folder.accountId, folder.chatId, !folder.isPinned)
+        }
+    }
 
     fun toggleStarFile(file: CloudFile) {
         viewModelScope.launch { fileRepository.toggleStar(file) }
@@ -192,10 +292,10 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun deleteFolder(folder: Folder) {
+    fun removeFromMyFolders(folder: Folder) {
         viewModelScope.launch {
-            folderRepository.deleteFolder(folder.accountId, folder.chatId)
-                .onFailure { _statusMessage.value = it.message ?: "Delete failed" }
+            folderRepository.removeFromMyFolders(folder.accountId, folder.chatId)
+            _statusMessage.value = "Removed \"${folder.name}\" from My Folders"
         }
     }
 
@@ -234,38 +334,21 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun removeSelectedFolders() {
+    fun removeSelectedFromMyFolders() {
+        val accId = currentAccount.value?.id ?: return
         val selectedIds = _selectedFolderChatIds.value
-        val targets = folders.value.filter { selectedIds.contains(it.chatId) }
-        if (targets.isEmpty()) return
+        if (selectedIds.isEmpty()) return
         viewModelScope.launch {
-            var removedCount = 0
-            var skippedSaved = 0
-            var lastError: String? = null
-            targets.forEach { folder ->
-                if (folder.type == FolderType.SAVED_MESSAGES) {
-                    skippedSaved++
-                } else {
-                    folderRepository.deleteFolder(folder.accountId, folder.chatId)
-                        .onSuccess { removedCount++ }
-                        .onFailure { lastError = it.message }
-                }
-            }
+            folderRepository.removeMultipleFromMyFolders(accId, selectedIds.toList())
             clearFolderSelection()
-            _statusMessage.value = when {
-                removedCount > 0 && skippedSaved > 0 ->
-                    "Removed $removedCount folder(s) (Saved Messages cannot be left)"
-                removedCount > 0 ->
-                    "Left/removed $removedCount folder(s)"
-                skippedSaved > 0 ->
-                    "Saved Messages cannot be removed"
-                else -> lastError ?: "Failed to remove selected folders"
-            }
+            _statusMessage.value = "Removed ${selectedIds.size} folder(s) from My Folders"
         }
     }
 
     fun switchAccount(accountId: Long) {
         viewModelScope.launch {
+            clearFolderSelection()
+            _isReorderMode.value = false
             accountRepository.switchAccount(accountId)
         }
     }
@@ -300,4 +383,11 @@ class HomeViewModel @Inject constructor(
     fun clearStatusMessage() {
         _statusMessage.value = null
     }
+
+    private data class DataQueryParams(
+        val accountId: Long,
+        val includeArchived: Boolean,
+        val query: String,
+        val sort: MyFoldersSortOption
+    )
 }

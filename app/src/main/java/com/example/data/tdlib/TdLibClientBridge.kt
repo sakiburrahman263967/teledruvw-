@@ -304,6 +304,16 @@ class TdLibClientBridge @Inject constructor() {
         return when (obj) {
             is TdApi.UpdateAuthorizationState -> parseAuthState(obj.authorizationState)?.let { TdUpdate.Authorization(it) }
             is TdApi.UpdateNewChat -> parseChat(obj.chat)?.let { TdUpdate.NewChat(it) }
+            is TdApi.UpdateChatRemovedFromList -> if (obj.chatList is TdApi.ChatListMain) {
+                TdUpdate.ChatRemoved(chatId = obj.chatId)
+            } else {
+                null
+            }
+            is TdApi.UpdateChatPosition -> if (obj.position.list is TdApi.ChatListMain && obj.position.order == 0L) {
+                TdUpdate.ChatRemoved(chatId = obj.chatId)
+            } else {
+                null
+            }
             is TdApi.UpdateChatTitle -> TdUpdate.ChatTitle(chatId = obj.chatId, title = obj.title.orEmpty())
             is TdApi.UpdateChatReadInbox -> TdUpdate.ChatUnreadCount(chatId = obj.chatId, unreadCount = obj.unreadCount)
             is TdApi.UpdateChatLastMessage -> TdUpdate.ChatLastMessage(
