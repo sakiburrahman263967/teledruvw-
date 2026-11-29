@@ -24,6 +24,12 @@ object Formatters {
         return "${formatBytes(bytesPerSec)}/s"
     }
 
+    fun formatSpeedMbPerSec(bytesPerSec: Long): String {
+        if (bytesPerSec <= 0L) return "0.00 MB/s"
+        val mbPerSec = bytesPerSec / (1024.0 * 1024.0)
+        return String.format(Locale.US, "%.2f MB/s", mbPerSec)
+    }
+
     fun formatDate(epochMillis: Long): String {
         if (epochMillis <= 0L) return ""
         val sdf = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())

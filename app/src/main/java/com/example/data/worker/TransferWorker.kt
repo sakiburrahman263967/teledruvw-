@@ -173,13 +173,28 @@ class TransferWorker @AssistedInject constructor(
             retryOnNetwork = false
         )
 
-        val initialFile = tdLibManager.startDownloadFile(
-            accountId = task.accountId,
-            fileId = task.fileId,
-            offset = resumeOffset,
-            priority = 32
-        )
-        if (initialFile.isDownloadingCompleted && !initialFile.localPath.isNullOrBlank()) {
+        val initialFile = if (tdLibManager.isStreamingFile(task.fileId)) {
+            tdLibManager.getFileInfo(task.accountId, task.fileId)
+        } else {
+            if (tdLibManager.shouldYieldToActiveStream(task.fileId)) {
+                tdLibManager.cancelDownloadFile(task.accountId, task.fileId)
+                downloadTaskDao.updatePausedOrState(
+                    id = dlId,
+                    state = DownloadTaskState.QUEUED,
+                    downloadedOffset = resumeOffset,
+                    error = TdLibManager.PAUSED_FOR_STREAM_MESSAGE,
+                    retryOnNetwork = false
+                )
+                return true
+            }
+            tdLibManager.startDownloadFile(
+                accountId = task.accountId,
+                fileId = task.fileId,
+                offset = resumeOffset,
+                priority = if (tdLibManager.hasActiveStream()) 1 else 32
+            )
+        }
+        if (initialFile?.isDownloadingCompleted == true && !initialFile.localPath.isNullOrBlank()) {
             notificationHelper.notifyTransferComplete(workerTransferId.toInt(), task.fileName, isUpload = false)
             return true
         }
@@ -192,6 +207,19 @@ class TransferWorker @AssistedInject constructor(
             }
             if (current.state == DownloadTaskState.PAUSED || current.state == DownloadTaskState.FAILED) {
                 tdLibManager.cancelDownloadFile(current.accountId, current.fileId)
+                return true
+            }
+
+            if (tdLibManager.shouldYieldToActiveStream(current.fileId)) {
+                val prefix = tdLibManager.getDownloadedPrefixSize(current.accountId, current.fileId, 0L)
+                tdLibManager.cancelDownloadFile(current.accountId, current.fileId)
+                downloadTaskDao.updatePausedOrState(
+                    id = dlId,
+                    state = DownloadTaskState.QUEUED,
+                    downloadedOffset = maxOf(current.downloadedOffset, prefix),
+                    error = TdLibManager.PAUSED_FOR_STREAM_MESSAGE,
+                    retryOnNetwork = false
+                )
                 return true
             }
 
@@ -248,7 +276,8 @@ class TransferWorker @AssistedInject constructor(
                 }
 
                 // If TDLib unexpectedly stopped downloading while not paused/completed, restart from latest offset
-                if (!update.isDownloadingActive) {
+                // unless active video streaming currently owns this fileId's seek offset.
+                if (!update.isDownloadingActive && !tdLibManager.isStreamingFile(current.fileId)) {
                     val nextOffset = maxOf(done, tdLibManager.getDownloadedPrefixSize(current.accountId, current.fileId, 0L))
                     tdLibManager.startDownloadFile(
                         accountId = current.accountId,

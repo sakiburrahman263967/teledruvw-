@@ -27,20 +27,30 @@ class TransferQueueManager @Inject constructor(
     private val prefs: UserPreferencesDataStore
 ) {
     private val workManager: WorkManager by lazy { WorkManager.getInstance(context) }
+    private val streamingPaused = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    fun setStreamingPaused(paused: Boolean) {
+        streamingPaused.set(paused)
+    }
+
+    fun isStreamingPaused(): Boolean = streamingPaused.get()
 
     suspend fun scheduleQueueProcessing() {
         val currentPrefs = prefs.preferences.first()
 
-        // Process download_tasks queue up to maxConcurrentDownloads (1..5)
-        val queuedDownloads = downloadTaskDao.getQueued()
-        var runningDownloads = downloadTaskDao.countDownloading()
-        for (dl in queuedDownloads) {
-            if (runningDownloads >= currentPrefs.maxConcurrentDownloads) break
-            runningDownloads++
-            enqueueWorker(
-                transferId = -dl.id,
-                wifiOnly = currentPrefs.wifiOnlyDownloads
-            )
+        // Pause background download dequeuing while a video is actively streaming so stream gets full bandwidth.
+        if (!streamingPaused.get()) {
+            // Process download_tasks queue up to maxConcurrentDownloads (1..5)
+            val queuedDownloads = downloadTaskDao.getQueued()
+            var runningDownloads = downloadTaskDao.countDownloading()
+            for (dl in queuedDownloads) {
+                if (runningDownloads >= currentPrefs.maxConcurrentDownloads) break
+                runningDownloads++
+                enqueueWorker(
+                    transferId = -dl.id,
+                    wifiOnly = currentPrefs.wifiOnlyDownloads
+                )
+            }
         }
 
         // Process upload transfers queue up to maxConcurrentUploads

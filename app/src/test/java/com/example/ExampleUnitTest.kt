@@ -159,4 +159,84 @@ class ExampleUnitTest {
         assertTrue(folder.isPinned)
         assertEquals(3, com.example.domain.model.MyFoldersSortOption.entries.size)
     }
+
+    @Test
+    fun videoContainerHelper_detectsFastStartAndTailMoov() {
+        // Box helper: 4-byte big-endian size + 4-byte ASCII type
+        fun box(type: String, totalSize: Int): ByteArray {
+            val b = ByteArray(minOf(totalSize, 64))
+            b[0] = ((totalSize ushr 24) and 0xFF).toByte()
+            b[1] = ((totalSize ushr 16) and 0xFF).toByte()
+            b[2] = ((totalSize ushr 8) and 0xFF).toByte()
+            b[3] = (totalSize and 0xFF).toByte()
+            type.toByteArray(Charsets.US_ASCII).copyInto(b, 4)
+            return b
+        }
+
+        // Fast-start MP4: ftyp (24B) followed immediately by moov (32B)
+        val fastStartBytes = box("ftyp", 24).copyOf(24) + box("moov", 32).copyOf(32)
+        assertTrue(com.example.data.media.VideoContainerHelper.isIsoBmffMp4(fastStartBytes))
+        assertTrue(com.example.data.media.VideoContainerHelper.hasMoovAtomInPrefix(fastStartBytes))
+        assertFalse(
+            com.example.data.media.VideoContainerHelper.needsTailIndexPrefetch(
+                headBytes = fastStartBytes,
+                length = fastStartBytes.size,
+                fileName = "clip.mp4",
+                mime = "video/mp4",
+                supportsStreaming = false,
+                totalSize = 50L * 1024L * 1024L
+            )
+        )
+
+        // Tail-moov MP4: ftyp (24B) followed by huge mdat (40 MB) spanning past first 1 MB
+        val tailMoovBytes = box("ftyp", 24).copyOf(24) + box("mdat", 40_000_000).copyOf(32)
+        assertFalse(com.example.data.media.VideoContainerHelper.hasMoovAtomInPrefix(tailMoovBytes))
+        assertTrue(
+            com.example.data.media.VideoContainerHelper.needsTailIndexPrefetch(
+                headBytes = tailMoovBytes,
+                length = tailMoovBytes.size,
+                fileName = "movie.mp4",
+                mime = "video/mp4",
+                supportsStreaming = false,
+                totalSize = 50L * 1024L * 1024L
+            )
+        )
+        // If supportsStreaming == true, never forces tail prefetch
+        assertFalse(
+            com.example.data.media.VideoContainerHelper.needsTailIndexPrefetch(
+                headBytes = tailMoovBytes,
+                length = tailMoovBytes.size,
+                fileName = "movie.mp4",
+                mime = "video/mp4",
+                supportsStreaming = true,
+                totalSize = 50L * 1024L * 1024L
+            )
+        )
+    }
+
+    @Test
+    fun formatters_andStreamMonitor_workCleanly() {
+        assertEquals("0.00 MB/s", Formatters.formatSpeedMbPerSec(0L))
+        assertEquals("2.50 MB/s", Formatters.formatSpeedMbPerSec((2.5 * 1024 * 1024).toLong()))
+
+        val monitor = com.example.data.tdlib.TdLibManager.StreamFileMonitor(777)
+        monitor.onFileUpdate(
+            com.example.data.tdlib.TdFileInfo(
+                id = 777,
+                size = 10_000_000L,
+                expectedSize = 10_000_000L,
+                localPath = "/tmp/777.mp4",
+                downloadedSize = 524_288L,
+                downloadOffset = 0L,
+                downloadedPrefixSize = 524_288L,
+                isDownloadingActive = true,
+                isDownloadingCompleted = false,
+                uploadedSize = 0L,
+                isUploadingActive = false,
+                isUploadingCompleted = false
+            )
+        )
+        assertEquals(524_288L, monitor.lastObservedBytes)
+        assertEquals("/tmp/777.mp4", monitor.latestInfo?.localPath)
+    }
 }

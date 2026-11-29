@@ -185,6 +185,8 @@ class TdLibClientBridge @Inject constructor() {
 
     fun buildGetFile(fileId: Int): TdApi.GetFile = TdApi.GetFile(fileId)
 
+    fun buildGetMessage(chatId: Long, messageId: Long): TdApi.GetMessage = TdApi.GetMessage(chatId, messageId)
+
     fun buildGetFileDownloadedPrefixSize(
         fileId: Int,
         offset: Long
@@ -437,7 +439,8 @@ class TdLibClientBridge @Inject constructor() {
                     localPath = file.localPath?.takeIf { file.isDownloadingCompleted },
                     isDownloaded = file.isDownloadingCompleted,
                     thumbnailFileId = thumb?.id,
-                    thumbnailPath = thumb?.localPath?.takeIf { thumb.isDownloadingCompleted }
+                    thumbnailPath = thumb?.localPath?.takeIf { thumb.isDownloadingCompleted },
+                    supportsStreaming = video.supportsStreaming
                 )
             }
             is TdApi.MessageAudio -> {
@@ -472,7 +475,8 @@ class TdLibClientBridge @Inject constructor() {
                     localPath = file.localPath?.takeIf { file.isDownloadingCompleted },
                     isDownloaded = file.isDownloadingCompleted,
                     thumbnailFileId = thumb?.id,
-                    thumbnailPath = thumb?.localPath?.takeIf { thumb.isDownloadingCompleted }
+                    thumbnailPath = thumb?.localPath?.takeIf { thumb.isDownloadingCompleted },
+                    supportsStreaming = true
                 )
             }
             is TdApi.MessageVoiceNote -> {

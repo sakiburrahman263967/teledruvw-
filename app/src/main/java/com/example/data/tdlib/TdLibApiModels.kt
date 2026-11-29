@@ -89,5 +89,14 @@ data class TdMessageFile(
     val localPath: String?,
     val isDownloaded: Boolean,
     val thumbnailFileId: Int?,
-    val thumbnailPath: String?
+    val thumbnailPath: String?,
+    val supportsStreaming: Boolean? = null
+)
+
+data class StreamMetrics(
+    val fileId: Int,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val speedBytesPerSec: Long = 0L,
+    val isComplete: Boolean = false
 )

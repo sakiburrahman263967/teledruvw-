@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
@@ -55,7 +57,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,6 +67,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
@@ -90,11 +93,13 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
 import androidx.navigation.toRoute
 import coil.compose.AsyncImage
 import com.example.data.media.TdFileDataSourceFactory
 import com.example.data.prefs.UserPreferencesDataStore
+import com.example.data.tdlib.StreamMetrics
 import com.example.data.tdlib.TdLibManager
 import com.example.domain.model.CloudFile
 import com.example.domain.model.FileCategory
@@ -110,8 +115,11 @@ import com.example.util.FileExportHelper
 import com.example.util.Formatters
 import com.example.util.NetworkMonitor
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -120,13 +128,24 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
+data class VideoPlayerUiState(
+    val isPreparing: Boolean = false,
+    val isBuffering: Boolean = true,
+    val isPlaying: Boolean = false,
+    val errorMessage: String? = null
+)
+
+@OptIn(UnstableApi::class)
 @HiltViewModel
 class MediaViewerViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     savedStateHandle: SavedStateHandle,
     private val fileRepository: FileRepository,
     private val transferRepository: TransferRepository,
@@ -145,10 +164,21 @@ class MediaViewerViewModel @Inject constructor(
     private val searchQuery: String = route.searchQuery
 
     private val playbackPositions = ConcurrentHashMap<Long, Long>()
+    private val retainedPlayers = ConcurrentHashMap<Long, ExoPlayer>()
+    private val playerListeners = ConcurrentHashMap<Long, Player.Listener>()
+    private val preparedKeys = ConcurrentHashMap<Long, String>()
+    private val prepareJobs = ConcurrentHashMap<Long, Job>()
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private var activeStreamSession: Pair<Long, Int>? = null
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    private val _videoStates = MutableStateFlow<Map<Long, VideoPlayerUiState>>(emptyMap())
+    val videoStates: StateFlow<Map<Long, VideoPlayerUiState>> = _videoStates.asStateFlow()
+
+    val streamMetrics: StateFlow<Map<Int, StreamMetrics>> = tdLibManager.streamMetrics
 
     val mediaItems: StateFlow<List<CloudFile>> = fileRepository
         .observeFilesInFolder(route.accountId, route.chatId)
@@ -187,6 +217,221 @@ class MediaViewerViewModel @Inject constructor(
             }.associateBy { if (it.fileId != 0) it.fileId else it.messageId.toInt() }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    fun getOrCreatePlayer(file: CloudFile): ExoPlayer {
+        val existing = retainedPlayers[file.messageId]
+        if (existing != null) return existing
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 20_000,
+                /* maxBufferMs = */ 120_000,
+                /* bufferForPlaybackMs = */ 2_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 5_500
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+
+        val player = ExoPlayer.Builder(appContext)
+            .setLoadControl(loadControl)
+            .build()
+
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                updateVideoState(file.messageId) { prev ->
+                    prev.copy(
+                        isBuffering = playbackState == Player.STATE_BUFFERING,
+                        errorMessage = if (playbackState == Player.STATE_READY) null else prev.errorMessage
+                    )
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                updateVideoState(file.messageId) { prev ->
+                    prev.copy(isPlaying = isPlaying)
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                Log.e(TdLibManager.TAG_STREAM, "ExoPlayer error messageId=${file.messageId}: ${error.errorCodeName}", error)
+                updateVideoState(file.messageId) { prev ->
+                    prev.copy(
+                        isPreparing = false,
+                        isBuffering = false,
+                        isPlaying = false,
+                        errorMessage = buildPlayerErrorMessage(file.name, error)
+                    )
+                }
+            }
+        }
+        player.addListener(listener)
+        playerListeners[file.messageId] = listener
+        retainedPlayers[file.messageId] = player
+        return player
+    }
+
+    fun activateVideoPage(file: CloudFile) {
+        val player = getOrCreatePlayer(file)
+
+        // Pause any non-active retained players without releasing the active one on rotation
+        retainedPlayers.forEach { (msgId, otherPlayer) ->
+            if (msgId != file.messageId) {
+                savePlaybackPosition(msgId, otherPlayer.currentPosition)
+                otherPlayer.playWhenReady = false
+                otherPlayer.pause()
+            }
+        }
+
+        val localFile = file.localPath?.let { File(it) }?.takeIf { it.exists() }
+        val isFullyLocal = localFile != null && file.state == FileTransferState.DOWNLOADED
+
+        val prevStream = activeStreamSession
+        if (prevStream != null && prevStream.second != file.fileId) {
+            cleanupScope.launch {
+                tdLibManager.endVideoStreaming(prevStream.first, prevStream.second)
+            }
+            activeStreamSession = null
+        }
+
+        if (!isFullyLocal && file.fileId > 0) {
+            val targetStream = file.accountId to file.fileId
+            if (activeStreamSession != targetStream) {
+                activeStreamSession = targetStream
+                viewModelScope.launch(Dispatchers.IO) {
+                    tdLibManager.beginVideoStreaming(file.accountId, file.fileId)
+                }
+            }
+        } else if (prevStream != null) {
+            cleanupScope.launch {
+                tdLibManager.endVideoStreaming(prevStream.first, prevStream.second)
+            }
+            activeStreamSession = null
+        }
+
+        if (preparedKeys.containsKey(file.messageId)) {
+            player.playWhenReady = true
+            return
+        }
+
+        prepareVideoSession(file = file, forceReset = false)
+    }
+
+    fun deactivateNonVideoPage(currentPageMessageId: Long?) {
+        retainedPlayers.forEach { (msgId, p) ->
+            if (msgId != currentPageMessageId) {
+                savePlaybackPosition(msgId, p.currentPosition)
+                p.playWhenReady = false
+                p.pause()
+            }
+        }
+        val prevStream = activeStreamSession
+        if (prevStream != null) {
+            activeStreamSession = null
+            cleanupScope.launch {
+                tdLibManager.endVideoStreaming(prevStream.first, prevStream.second)
+            }
+        }
+    }
+
+    fun retryVideo(file: CloudFile) {
+        preparedKeys.remove(file.messageId)
+        prepareVideoSession(file = file, forceReset = true)
+    }
+
+    private fun prepareVideoSession(file: CloudFile, forceReset: Boolean) {
+        prepareJobs[file.messageId]?.cancel()
+        val player = getOrCreatePlayer(file)
+        val localFile = file.localPath?.let { File(it) }?.takeIf { it.exists() }
+        val isFullyLocal = localFile != null && file.state == FileTransferState.DOWNLOADED
+        val savedPosition = getPlaybackPosition(file.messageId)
+
+        if (isFullyLocal && localFile != null) {
+            val key = "local:${localFile.absolutePath}"
+            if (!forceReset && preparedKeys[file.messageId] == key) {
+                player.playWhenReady = true
+                return
+            }
+            preparedKeys[file.messageId] = key
+            updateVideoState(file.messageId) {
+                VideoPlayerUiState(isPreparing = false, isBuffering = true, errorMessage = null)
+            }
+            player.setMediaItem(MediaItem.fromUri(Uri.fromFile(localFile)))
+            if (savedPosition > 0L) player.seekTo(savedPosition)
+            player.prepare()
+            player.playWhenReady = true
+            return
+        }
+
+        val streamKey = "stream:${file.accountId}:${file.fileId}"
+        if (!forceReset && preparedKeys[file.messageId] == streamKey) {
+            player.playWhenReady = true
+            return
+        }
+
+        updateVideoState(file.messageId) {
+            VideoPlayerUiState(isPreparing = true, isBuffering = true, errorMessage = null)
+        }
+
+        prepareJobs[file.messageId] = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                tdLibManager.beginVideoStreaming(file.accountId, file.fileId)
+                tdLibManager.prepareFastStartIfNeeded(
+                    accountId = file.accountId,
+                    chatId = file.chatId,
+                    messageId = file.messageId,
+                    fileId = file.fileId,
+                    fileName = file.name,
+                    mime = file.mime,
+                    totalSize = file.size
+                )
+
+                val dataSourceFactory = TdFileDataSourceFactory(tdLibManager, file.accountId)
+                val streamUri = TdFileDataSourceFactory.buildStreamUri(
+                    accountId = file.accountId,
+                    fileId = file.fileId,
+                    totalSize = file.size
+                )
+                val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory)
+                    .createMediaSource(MediaItem.fromUri(streamUri))
+
+                withContext(Dispatchers.Main) {
+                    preparedKeys[file.messageId] = streamKey
+                    updateVideoState(file.messageId) {
+                        it.copy(isPreparing = false, isBuffering = true, errorMessage = null)
+                    }
+                    player.setMediaSource(mediaSource)
+                    if (savedPosition > 0L) {
+                        player.seekTo(savedPosition)
+                    }
+                    player.prepare()
+                    player.playWhenReady = true
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.e(TdLibManager.TAG_STREAM, "Stream prep failed fileId=${file.fileId}: ${t.message}", t)
+                updateVideoState(file.messageId) {
+                    VideoPlayerUiState(
+                        isPreparing = false,
+                        isBuffering = false,
+                        isPlaying = false,
+                        errorMessage = t.message?.takeIf { msg -> msg.isNotBlank() }
+                            ?: "Unable to prepare video stream for \"${file.name}\"."
+                    )
+                }
+            }
+        }
+    }
+
+    private fun updateVideoState(
+        messageId: Long,
+        transform: (VideoPlayerUiState) -> VideoPlayerUiState
+    ) {
+        _videoStates.update { current ->
+            val existing = current[messageId] ?: VideoPlayerUiState()
+            current + (messageId to transform(existing))
+        }
+    }
 
     fun savePlaybackPosition(messageId: Long, positionMs: Long) {
         if (positionMs >= 0L) {
@@ -233,21 +478,31 @@ class MediaViewerViewModel @Inject constructor(
         }
     }
 
-    fun cancelTemporaryStreamIfUnqueued(accountId: Long, fileId: Int) {
-        if (fileId <= 0) return
-        cleanupScope.launch {
-            val isQueued = transferRepository.isDownloadActiveOrQueued(accountId, fileId)
-            if (!isQueued) {
-                val info = tdLibManager.getFileInfo(accountId, fileId)
-                if (info != null && !info.isDownloadingCompleted && info.isDownloadingActive) {
-                    tdLibManager.cancelDownloadFile(accountId, fileId)
-                }
-            }
-        }
-    }
-
     fun clearStatusMessage() {
         _statusMessage.value = null
+    }
+
+    override fun onCleared() {
+        prepareJobs.values.forEach { it.cancel() }
+        prepareJobs.clear()
+
+        retainedPlayers.forEach { (msgId, player) ->
+            savePlaybackPosition(msgId, player.currentPosition)
+            playerListeners[msgId]?.let { player.removeListener(it) }
+            player.release()
+        }
+        retainedPlayers.clear()
+        playerListeners.clear()
+        preparedKeys.clear()
+
+        val stream = activeStreamSession
+        activeStreamSession = null
+        if (stream != null) {
+            cleanupScope.launch {
+                tdLibManager.endVideoStreaming(stream.first, stream.second)
+            }
+        }
+        super.onCleared()
     }
 }
 
@@ -260,13 +515,17 @@ fun MediaViewerScreen(
     val activity = remember(context) { context.findActivity() }
     val mediaItems by viewModel.mediaItems.collectAsStateWithLifecycle()
     val activeTransfers by viewModel.activeTransfers.collectAsStateWithLifecycle()
+    val videoStates by viewModel.videoStates.collectAsStateWithLifecycle()
+    val streamMetricsMap by viewModel.streamMetrics.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
 
     var isLandscapeForced by remember { mutableStateOf(false) }
 
     DisposableEffect(activity) {
         onDispose {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            if (activity?.isChangingConfigurations != true) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
         }
     }
 
@@ -298,16 +557,19 @@ fun MediaViewerScreen(
         }
     }
 
-    // For images, fetch full image automatically when permitted by Wi-Fi setting.
-    // For videos, InlineVideoPage streams directly via ProgressiveMediaSource + TdFileDataSource.
     val currentItem = mediaItems.getOrNull(pagerState.currentPage)
     LaunchedEffect(currentItem?.messageId) {
-        if (currentItem != null &&
-            currentItem.category == FileCategory.IMAGES &&
-            currentItem.state == FileTransferState.REMOTE &&
-            currentItem.localPath.isNullOrBlank()
-        ) {
-            viewModel.downloadIfPermitted(currentItem, force = false)
+        if (currentItem == null) return@LaunchedEffect
+        if (currentItem.category == FileCategory.VIDEOS) {
+            viewModel.activateVideoPage(currentItem)
+        } else {
+            viewModel.deactivateNonVideoPage(currentItem.messageId)
+            if (currentItem.category == FileCategory.IMAGES &&
+                currentItem.state == FileTransferState.REMOTE &&
+                currentItem.localPath.isNullOrBlank()
+            ) {
+                viewModel.downloadIfPermitted(currentItem, force = false)
+            }
         }
     }
 
@@ -334,18 +596,22 @@ fun MediaViewerScreen(
                 val transfer = activeTransfers[item.fileId] ?: activeTransfers[item.messageId.toInt()]
 
                 if (item.category == FileCategory.VIDEOS) {
+                    val videoState = videoStates[item.messageId] ?: VideoPlayerUiState()
+                    val metrics = streamMetricsMap[item.fileId]
+                    val exoPlayer = remember(item.messageId) { viewModel.getOrCreatePlayer(item) }
                     InlineVideoPage(
                         file = item,
                         localFile = localFile,
                         transfer = transfer,
+                        streamMetrics = metrics,
+                        exoPlayer = exoPlayer,
+                        uiState = videoState,
                         tdLibManager = viewModel.tdLibManager,
                         isActivePage = isPageActive,
-                        initialPositionMs = viewModel.getPlaybackPosition(item.messageId),
+                        activity = activity,
                         onSavePosition = { posMs -> viewModel.savePlaybackPosition(item.messageId, posMs) },
-                        onOpenExternal = { viewModel.openExternalOrDownload(item) },
-                        onStreamDisposed = {
-                            viewModel.cancelTemporaryStreamIfUnqueued(item.accountId, item.fileId)
-                        }
+                        onRetry = { viewModel.retryVideo(item) },
+                        onOpenExternal = { viewModel.openExternalOrDownload(item) }
                     )
                 } else if (localFile != null && item.state == FileTransferState.DOWNLOADED) {
                     ZoomableImagePage(file = item)
@@ -522,31 +788,42 @@ private fun InlineVideoPage(
     file: CloudFile,
     localFile: File?,
     transfer: TransferItem?,
+    streamMetrics: StreamMetrics?,
+    exoPlayer: ExoPlayer,
+    uiState: VideoPlayerUiState,
     tdLibManager: TdLibManager,
     isActivePage: Boolean,
-    initialPositionMs: Long,
+    activity: Activity?,
     onSavePosition: (Long) -> Unit,
-    onOpenExternal: () -> Unit,
-    onStreamDisposed: () -> Unit
+    onRetry: () -> Unit,
+    onOpenExternal: () -> Unit
 ) {
-    val context = LocalContext.current
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    val isFullyLocal = localFile != null && file.state == FileTransferState.DOWNLOADED
-    var retryCounter by remember(file.messageId) { mutableIntStateOf(0) }
-    var isBuffering by remember(file.messageId, isFullyLocal, retryCounter) { mutableStateOf(true) }
-    var isPlaying by remember(file.messageId, isFullyLocal, retryCounter) { mutableStateOf(false) }
-    var playbackError by remember(file.messageId, isFullyLocal, retryCounter) { mutableStateOf<String?>(null) }
+    val isFullyLocal = (localFile != null && file.state == FileTransferState.DOWNLOADED) ||
+        (streamMetrics?.isComplete == true)
+
     var downloadedFraction by remember(file.messageId) {
         mutableFloatStateOf(if (isFullyLocal) 1f else (transfer?.progress ?: 0f))
     }
+    var downloadSpeedBytesPerSec by remember(file.messageId) { mutableLongStateOf(0L) }
 
-    LaunchedEffect(transfer?.progress, isFullyLocal) {
+    LaunchedEffect(streamMetrics, transfer, isFullyLocal) {
         if (isFullyLocal) {
             downloadedFraction = 1f
-        } else if (transfer != null && transfer.progress > downloadedFraction) {
-            downloadedFraction = transfer.progress
+            downloadSpeedBytesPerSec = 0L
+        } else {
+            val total = maxOf(streamMetrics?.totalBytes ?: 0L, file.size).coerceAtLeast(1L)
+            val streamFrac = streamMetrics?.let {
+                if (it.isComplete) 1f else (it.downloadedBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+            }
+            val transferFrac = transfer?.progress
+            downloadedFraction = maxOf(downloadedFraction, streamFrac ?: 0f, transferFrac ?: 0f)
+            downloadSpeedBytesPerSec = maxOf(
+                streamMetrics?.speedBytesPerSec ?: 0L,
+                transfer?.speedBytesPerSec ?: 0L
+            )
         }
     }
 
@@ -555,102 +832,35 @@ private fun InlineVideoPage(
         val total = file.size.coerceAtLeast(1L)
         val initialPrefix = tdLibManager.getDownloadedPrefixSize(file.accountId, file.fileId, 0L)
         if (initialPrefix > 0L) {
-            downloadedFraction = (initialPrefix.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-        }
-        tdLibManager.fileUpdates.collect { update ->
-            if (update.id == file.fileId) {
-                val effTotal = update.effectiveSize.coerceAtLeast(total)
-                val done = maxOf(update.downloadedSize, update.downloadedPrefixSize)
-                downloadedFraction = if (update.isDownloadingCompleted) {
-                    1f
-                } else {
-                    (done.toFloat() / effTotal.toFloat()).coerceIn(0f, 1f)
-                }
-            }
+            downloadedFraction = maxOf(
+                downloadedFraction,
+                (initialPrefix.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+            )
         }
     }
 
-    val exoPlayer = remember(file.messageId, isFullyLocal, retryCounter) {
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 60_000, 2_500, 5_000)
-            .build()
-
-        ExoPlayer.Builder(context)
-            .setLoadControl(loadControl)
-            .build()
-            .apply {
-                if (isFullyLocal && localFile != null) {
-                    setMediaItem(MediaItem.fromUri(Uri.fromFile(localFile)))
-                } else {
-                    val dataSourceFactory = TdFileDataSourceFactory(tdLibManager, file.accountId)
-                    val streamUri = TdFileDataSourceFactory.buildStreamUri(
-                        accountId = file.accountId,
-                        fileId = file.fileId,
-                        totalSize = file.size
-                    )
-                    val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory)
-                        .createMediaSource(MediaItem.fromUri(streamUri))
-                    setMediaSource(mediaSource)
-                }
-                if (initialPositionMs > 0L) {
-                    seekTo(initialPositionMs)
-                }
-                prepare()
-                playWhenReady = isActivePage
-            }
-    }
-
-    DisposableEffect(exoPlayer) {
-        val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                isBuffering = playbackState == Player.STATE_BUFFERING
-                if (playbackState == Player.STATE_READY) {
-                    playbackError = null
-                }
-            }
-
-            override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
-                view.keepScreenOn = playing
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                isBuffering = false
-                isPlaying = false
-                view.keepScreenOn = false
-                playbackError = buildPlayerErrorMessage(file.name, error)
-            }
-        }
-        exoPlayer.addListener(listener)
-        onDispose {
-            view.keepScreenOn = false
-            onSavePosition(exoPlayer.currentPosition)
-            exoPlayer.removeListener(listener)
-            exoPlayer.release()
-            onStreamDisposed()
-        }
+    LaunchedEffect(uiState.isPlaying, isActivePage) {
+        view.keepScreenOn = uiState.isPlaying && isActivePage
     }
 
     DisposableEffect(lifecycleOwner, exoPlayer) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
+            if (event == Lifecycle.Event.ON_STOP && activity?.isChangingConfigurations != true) {
                 onSavePosition(exoPlayer.currentPosition)
                 exoPlayer.pause()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            view.keepScreenOn = false
+            onSavePosition(exoPlayer.currentPosition)
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
-    LaunchedEffect(isActivePage, exoPlayer) {
-        exoPlayer.playWhenReady = isActivePage
-        if (!isActivePage) {
-            onSavePosition(exoPlayer.currentPosition)
-            exoPlayer.pause()
-        }
-    }
+    val playedColorInt = TeledruvwPalette.WaterBlue.toArgb()
+    val bufferedColorInt = Color.White.copy(alpha = 0.62f).toArgb()
+    val unplayedColorInt = Color.White.copy(alpha = 0.22f).toArgb()
 
     Box(
         modifier = Modifier
@@ -659,35 +869,83 @@ private fun InlineVideoPage(
         contentAlignment = Alignment.Center
     ) {
         val thumb = file.thumbnailPath?.let { File(it) }?.takeIf { it.exists() }
-        if (thumb != null && (isBuffering || playbackError != null)) {
+        if (thumb != null && (uiState.isPreparing || uiState.isBuffering || uiState.errorMessage != null)) {
             AsyncImage(
                 model = thumb,
                 contentDescription = file.name,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = if (playbackError != null) 0.35f else 0.55f }
+                    .graphicsLayer {
+                        alpha = if (uiState.errorMessage != null) 0.35f else 0.55f
+                    }
             )
         }
 
-        if (playbackError == null) {
+        if (uiState.errorMessage == null) {
             AndroidView(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         player = exoPlayer
                         useController = true
                         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                        findViewById<DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)?.apply {
+                            setPlayedColor(playedColorInt)
+                            setBufferedColor(bufferedColorInt)
+                            setUnplayedColor(unplayedColorInt)
+                            setScrubberColor(playedColorInt)
+                        }
                     }
                 },
                 update = { pv ->
                     if (pv.player !== exoPlayer) pv.player = exoPlayer
-                    pv.keepScreenOn = isPlaying
+                    pv.keepScreenOn = uiState.isPlaying && isActivePage
+                    val durationMs = exoPlayer.duration
+                    if (durationMs > 0L && downloadedFraction > 0f && !isFullyLocal) {
+                        val downloadedPosMs = (durationMs.toDouble() * downloadedFraction.coerceIn(0f, 1f)).toLong()
+                        pv.findViewById<DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)
+                            ?.setBufferedPosition(maxOf(exoPlayer.bufferedPosition, downloadedPosMs))
+                    }
+                },
+                onRelease = { pv ->
+                    // Detach PlayerView surface only; keep retained ExoPlayer instance alive in ViewModel across rotation
+                    pv.player = null
                 },
                 modifier = Modifier.fillMaxSize()
             )
         }
 
-        if (isBuffering && playbackError == null) {
+        val bufferedPct = (downloadedFraction * 100f).toInt().coerceIn(0, 100)
+        val speedText = Formatters.formatSpeedMbPerSec(downloadSpeedBytesPerSec)
+
+        if (uiState.isPreparing && uiState.errorMessage == null) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 22.dp, vertical = 16.dp)
+                    .testTag("video_preparing_indicator")
+            ) {
+                CircularProgressIndicator(
+                    color = TeledruvwPalette.WaterBlue,
+                    modifier = Modifier.size(36.dp)
+                )
+                Text(
+                    text = "Preparing video...",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White
+                )
+                if (!isFullyLocal) {
+                    Text(
+                        text = "Buffered $bufferedPct% • $speedText",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.78f)
+                    )
+                }
+            }
+        } else if (uiState.isBuffering && uiState.errorMessage == null) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -695,6 +953,7 @@ private fun InlineVideoPage(
                     .clip(RoundedCornerShape(18.dp))
                     .background(Color.Black.copy(alpha = 0.68f))
                     .padding(horizontal = 20.dp, vertical = 14.dp)
+                    .testTag("video_buffering_indicator")
             ) {
                 CircularProgressIndicator(
                     color = TeledruvwPalette.WaterBlue,
@@ -705,10 +964,17 @@ private fun InlineVideoPage(
                     style = MaterialTheme.typography.labelLarge,
                     color = Color.White
                 )
+                if (!isFullyLocal) {
+                    Text(
+                        text = "Buffered $bufferedPct% • $speedText",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.8f)
+                    )
+                }
             }
         }
 
-        if (playbackError != null) {
+        if (uiState.errorMessage != null) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -726,35 +992,42 @@ private fun InlineVideoPage(
                     modifier = Modifier.size(44.dp)
                 )
                 Text(
-                    text = playbackError.orEmpty(),
+                    text = uiState.errorMessage,
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White,
                     textAlign = TextAlign.Center
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
-                        onClick = onOpenExternal,
+                        onClick = onRetry,
                         colors = ButtonDefaults.buttonColors(containerColor = TeledruvwPalette.WaterBlue),
+                        modifier = Modifier.testTag("video_retry_button")
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Retry")
+                    }
+                    OutlinedButton(
+                        onClick = onOpenExternal,
                         modifier = Modifier.testTag("video_open_external_button")
                     ) {
-                        Icon(Icons.Filled.OpenInNew, contentDescription = null)
+                        Icon(Icons.Filled.OpenInNew, contentDescription = null, tint = Color.White)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Open with another app")
-                    }
-                    OutlinedButton(onClick = { retryCounter++ }) {
-                        Text("Retry", color = Color.White)
+                        Text("External app", color = Color.White)
                     }
                 }
             }
         }
 
-        // Download / buffer progress line beneath the seek bar when streaming
-        if (!isFullyLocal && downloadedFraction in 0f..0.999f && playbackError == null) {
+        // Downloaded range progress bar & speed readout beneath ExoPlayer seek controls
+        if (!isFullyLocal && uiState.errorMessage == null) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.45f))
                     .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .testTag("video_stream_progress_footer")
             ) {
                 LinearProgressIndicator(
                     progress = { downloadedFraction.coerceIn(0f, 1f) },
@@ -762,14 +1035,25 @@ private fun InlineVideoPage(
                         .fillMaxWidth()
                         .height(3.dp)
                         .clip(RoundedCornerShape(2.dp)),
-                    color = TeledruvwPalette.WaterBlue.copy(alpha = 0.85f),
+                    color = TeledruvwPalette.WaterBlue.copy(alpha = 0.9f),
                     trackColor = Color.White.copy(alpha = 0.22f)
                 )
-                Text(
-                    text = "Streaming • ${(downloadedFraction * 100).toInt()}% cached",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.72f)
-                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Buffered $bufferedPct%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.85f)
+                    )
+                    Text(
+                        text = speedText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TeledruvwPalette.WaterBlue
+                    )
+                }
             }
         }
     }
@@ -780,14 +1064,14 @@ private fun buildPlayerErrorMessage(fileName: String, error: PlaybackException):
     val unsupportedContainer = ext in setOf("AVI", "FLV", "WMV", "RMVB", "VOB")
     return when {
         unsupportedContainer ->
-            "Format .$ext is not supported by the built-in player. Tap \"Open with another app\" to play \"$fileName\" in VLC or your system player."
+            "Format .$ext is not supported by the built-in player. Tap \"External app\" to play \"$fileName\" in VLC or your system player."
         error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
             error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
             error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
             error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ->
             "This video format or codec cannot be decoded natively. Open \"$fileName\" with an external player."
         else ->
-            "Unable to play \"$fileName\" (${error.errorCodeName}). You can retry or open with another app."
+            "Unable to play \"$fileName\" (${error.errorCodeName}). Tap Retry or open with an external app."
     }
 }
 

@@ -13,7 +13,9 @@ import com.example.data.db.entity.DownloadTaskState
 import com.example.data.db.entity.FileEntity
 import com.example.data.db.entity.FolderEntity
 import com.example.data.db.entity.MyFolderEntity
+import com.example.data.media.VideoContainerHelper
 import com.example.data.prefs.UserPreferencesDataStore
+import com.example.data.worker.TransferQueueManager
 import com.example.domain.model.AuthState
 import com.example.domain.model.CloudFile
 import com.example.domain.model.FileCategory
@@ -21,6 +23,7 @@ import com.example.domain.model.FileTransferState
 import com.example.domain.model.FolderType
 import com.example.util.NetworkMonitor
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,15 +35,23 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.drinkless.tdlib.TdApi
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.Condition
+import java.util.concurrent.locks.ReentrantLock
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
+import kotlin.concurrent.withLock
 
 /**
  * Singleton manager owning the active TDLib client for the current Telegram account.
@@ -59,7 +70,8 @@ class TdLibManager @Inject constructor(
     private val favoriteDao: FavoriteDao,
     private val downloadTaskDao: DownloadTaskDao,
     private val prefs: UserPreferencesDataStore,
-    private val networkMonitor: NetworkMonitor
+    private val networkMonitor: NetworkMonitor,
+    private val queueManagerProvider: Provider<TransferQueueManager>
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sessionMutex = Mutex()
@@ -77,9 +89,26 @@ class TdLibManager @Inject constructor(
     private val _fileUpdates = MutableSharedFlow<TdFileInfo>(extraBufferCapacity = 64)
     val fileUpdates: SharedFlow<TdFileInfo> = _fileUpdates.asSharedFlow()
 
+    private val _streamMetrics = MutableStateFlow<Map<Int, StreamMetrics>>(emptyMap())
+    val streamMetrics: StateFlow<Map<Int, StreamMetrics>> = _streamMetrics.asStateFlow()
+
     private val speedTrackers = ConcurrentHashMap<Int, Pair<Long, Long>>() // fileId -> (lastBytes, lastTimeMs)
     private val historyCursors = ConcurrentHashMap<Pair<Long, Long>, Long>() // (accountId, chatId) -> oldest messageId scanned
     private val thumbnailFileToMessage = ConcurrentHashMap<Int, Pair<Long, Long>>() // thumbnailFileId -> (chatId, messageId)
+    private val deferredThumbnailFileIds = ConcurrentHashMap.newKeySet<Int>()
+    private val videoSupportsStreaming = ConcurrentHashMap<Int, Boolean?>()
+    private val fastStartPreparedFiles = ConcurrentHashMap.newKeySet<Int>()
+    private val streamMonitors = ConcurrentHashMap<Int, StreamFileMonitor>()
+    private val activeStreamFileId = AtomicInteger(0)
+    private val activeStreamAccountId = AtomicLong(0L)
+
+    fun hasActiveStream(): Boolean = activeStreamFileId.get() > 0
+    fun isStreamingFile(fileId: Int): Boolean = fileId > 0 && activeStreamFileId.get() == fileId
+    fun shouldYieldToActiveStream(fileId: Int): Boolean =
+        activeStreamFileId.get().let { activeId -> activeId > 0 && activeId != fileId }
+
+    fun getStreamMonitor(fileId: Int): StreamFileMonitor =
+        streamMonitors.getOrPut(fileId) { StreamFileMonitor(fileId) }
 
     fun getHistoryCursor(accountId: Long, chatId: Long): Long? = historyCursors[accountId to chatId]
 
@@ -374,18 +403,314 @@ class TdLibManager @Inject constructor(
         accountId: Long,
         fileId: Int,
         offset: Long = 0L,
-        priority: Int = 32
+        priority: Int = 32,
+        limit: Long = 0L
     ): TdFileInfo {
         val handle = ensureClient(accountId)
             ?: throw IllegalStateException("TDLib session not active")
         val tdFile = bridge.send(
             handle,
-            bridge.buildDownloadFile(fileId = fileId, priority = priority, offset = offset, limit = 0L)
+            bridge.buildDownloadFile(fileId = fileId, priority = priority, offset = offset, limit = limit)
         )
         val info = bridge.parseFileInfo(tdFile)
+        onFileUpdateSignal(info)
         handleFileProgressUpdate(accountId, info)
         _fileUpdates.tryEmit(info)
         return info
+    }
+
+    suspend fun downloadFileWithRetry(
+        accountId: Long,
+        fileId: Int,
+        offset: Long,
+        priority: Int = 32,
+        limit: Long = 0L,
+        maxAttempts: Int = MAX_TDLIB_DOWNLOAD_RETRIES
+    ): TdFileInfo {
+        val backoffMs = longArrayOf(500L, 1500L, 3500L)
+        var lastError: Throwable? = null
+        for (attempt in 1..maxAttempts) {
+            try {
+                return startDownloadFile(
+                    accountId = accountId,
+                    fileId = fileId,
+                    offset = offset,
+                    priority = priority,
+                    limit = limit
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                lastError = t
+                Log.w(
+                    TAG_STREAM,
+                    "DownloadFile retry attempt=$attempt/$maxAttempts fileId=$fileId offset=$offset error=${t.message}"
+                )
+                if (attempt < maxAttempts) {
+                    val waitMs = backoffMs[(attempt - 1).coerceIn(0, backoffMs.lastIndex)]
+                    delay(waitMs)
+                }
+            }
+        }
+        throw lastError ?: IllegalStateException("DownloadFile failed after $maxAttempts retries for fileId=$fileId")
+    }
+
+    suspend fun beginVideoStreaming(accountId: Long, streamFileId: Int) {
+        if (streamFileId <= 0) return
+        activeStreamFileId.set(streamFileId)
+        activeStreamAccountId.set(accountId)
+        queueManagerProvider.get().setStreamingPaused(true)
+        Log.d(TAG_STREAM, "beginVideoStreaming(accountId=$accountId, fileId=$streamFileId) priority=32")
+
+        // Pause queued/active background downloads while video stream runs (preserve partial files, never DeleteFile)
+        val activeDownloads = downloadTaskDao.getAllActiveOrQueued()
+        for (task in activeDownloads) {
+            if (task.fileId != streamFileId && task.fileId > 0) {
+                queueManagerProvider.get().cancelWork(-task.id)
+                val prefix = getDownloadedPrefixSize(task.accountId, task.fileId, 0L)
+                cancelDownloadFile(task.accountId, task.fileId)
+                downloadTaskDao.updatePausedOrState(
+                    id = task.id,
+                    state = DownloadTaskState.QUEUED,
+                    downloadedOffset = maxOf(task.downloadedOffset, prefix),
+                    error = PAUSED_FOR_STREAM_MESSAGE,
+                    retryOnNetwork = false
+                )
+            }
+        }
+
+        // Pause/defer active thumbnail downloads while streaming so full bandwidth serves the video
+        val handle = activeClient
+        for (thumbId in thumbnailFileToMessage.keys.toList()) {
+            if (thumbId != streamFileId && thumbId > 0) {
+                val info = getFileInfo(accountId, thumbId)
+                if (info == null || !info.isDownloadingCompleted) {
+                    deferredThumbnailFileIds.add(thumbId)
+                    if (info?.isDownloadingActive == true && handle != null && !handle.closed.get()) {
+                        runCatching { bridge.send(handle, bridge.buildCancelDownloadFile(thumbId)) }
+                    }
+                }
+            }
+        }
+
+        // Seed initial stream metrics immediately from current TDLib state
+        getFileInfo(accountId, streamFileId)?.let { info ->
+            onFileUpdateSignal(info)
+        }
+    }
+
+    suspend fun endVideoStreaming(accountId: Long, streamFileId: Int) {
+        // Cancel only temporary unqueued stream downloads (never delete partial files)
+        if (streamFileId > 0) {
+            val task = downloadTaskDao.findByFile(accountId, streamFileId)
+            val isQueuedTask = task != null &&
+                (task.state == DownloadTaskState.QUEUED || task.state == DownloadTaskState.DOWNLOADING)
+            if (!isQueuedTask) {
+                val info = getFileInfo(accountId, streamFileId)
+                if (info != null && !info.isDownloadingCompleted && info.isDownloadingActive) {
+                    cancelDownloadFile(accountId, streamFileId)
+                }
+            }
+            streamMonitors[streamFileId]?.wakeAll()
+        }
+
+        val released = if (streamFileId <= 0) {
+            activeStreamFileId.getAndSet(0) > 0
+        } else {
+            activeStreamFileId.compareAndSet(streamFileId, 0)
+        }
+        if (released) {
+            activeStreamAccountId.set(0L)
+            queueManagerProvider.get().setStreamingPaused(false)
+            Log.d(TAG_STREAM, "endVideoStreaming(accountId=$accountId, fileId=$streamFileId): restoring queue and thumbnails")
+
+            val queued = downloadTaskDao.getQueued()
+            for (task in queued) {
+                if (task.error == PAUSED_FOR_STREAM_MESSAGE) {
+                    downloadTaskDao.updateStateOnly(
+                        id = task.id,
+                        state = DownloadTaskState.QUEUED,
+                        error = null,
+                        retryOnNetwork = false,
+                        retryAttempt = task.retryAttempt
+                    )
+                }
+            }
+
+            val handle = ensureClient(accountId)
+            val toRestore = deferredThumbnailFileIds.toList()
+            deferredThumbnailFileIds.clear()
+            if (handle != null) {
+                for (thumbId in toRestore) {
+                    if (hasActiveStream()) break
+                    runCatching { bridge.send(handle, bridge.buildDownloadFile(thumbId, priority = 8)) }
+                }
+            }
+
+            queueManagerProvider.get().scheduleQueueProcessing()
+        }
+    }
+
+    suspend fun getSupportsStreamingHint(
+        accountId: Long,
+        chatId: Long,
+        messageId: Long,
+        fileId: Int
+    ): Boolean? {
+        videoSupportsStreaming[fileId]?.let { return it }
+        if (chatId == 0L || messageId == 0L) return null
+        val handle = ensureClient(accountId) ?: return null
+        val parsed = runCatching {
+            val msgObj = bridge.send(handle, bridge.buildGetMessage(chatId, messageId))
+            bridge.parseMessage(msgObj).file?.supportsStreaming
+        }.getOrNull()
+        if (parsed != null) {
+            videoSupportsStreaming[fileId] = parsed
+        }
+        return parsed
+    }
+
+    suspend fun prepareFastStartIfNeeded(
+        accountId: Long,
+        chatId: Long,
+        messageId: Long,
+        fileId: Int,
+        fileName: String,
+        mime: String,
+        totalSize: Long
+    ) {
+        if (fileId <= 0 || fastStartPreparedFiles.contains(fileId)) return
+        val initialInfo = getFileInfo(accountId, fileId)
+        if (initialInfo?.isDownloadingCompleted == true &&
+            !initialInfo.localPath.isNullOrBlank() &&
+            File(initialInfo.localPath).exists()
+        ) {
+            fastStartPreparedFiles.add(fileId)
+            return
+        }
+
+        val resolvedSize = maxOf(totalSize, initialInfo?.effectiveSize ?: 0L)
+        val supportsStreaming = getSupportsStreamingHint(accountId, chatId, messageId, fileId)
+        if (supportsStreaming == true || resolvedSize <= 4L * 1024L * 1024L) {
+            Log.d(TAG_STREAM, "FastStart skipped fileId=$fileId (supportsStreaming=$supportsStreaming, size=$resolvedSize)")
+            fastStartPreparedFiles.add(fileId)
+            return
+        }
+
+        val monitor = getStreamMonitor(fileId)
+        val headTarget = minOf(FAST_START_HEAD_BYTES, resolvedSize)
+        var headPrefix = getDownloadedPrefixSize(accountId, fileId, 0L)
+        if (headPrefix < headTarget) {
+            Log.d(TAG_STREAM, "FastStart reading initial ${headTarget}B head for fileId=$fileId (supportsStreaming=$supportsStreaming)")
+            downloadFileWithRetry(accountId, fileId, offset = headPrefix, priority = 32)
+            headPrefix = waitForRangeWithCondition(
+                accountId = accountId,
+                fileId = fileId,
+                offset = 0L,
+                targetBytes = headTarget,
+                monitor = monitor
+            )
+        }
+
+        val infoAfterHead = getFileInfo(accountId, fileId)
+        val localPath = infoAfterHead?.localPath?.takeIf { it.isNotBlank() && File(it).exists() }
+        val headBytes = if (localPath != null) {
+            withContext(Dispatchers.IO) {
+                VideoContainerHelper.readFilePrefix(
+                    localPath,
+                    headPrefix.coerceAtMost(FAST_START_HEAD_BYTES).toInt()
+                )
+            }
+        } else {
+            null
+        }
+
+        val needsTail = headBytes != null && VideoContainerHelper.needsTailIndexPrefetch(
+            headBytes = headBytes,
+            length = headBytes.size,
+            fileName = fileName,
+            mime = mime,
+            supportsStreaming = supportsStreaming,
+            totalSize = resolvedSize
+        )
+
+        if (needsTail) {
+            val tailBytes = minOf(FAST_START_TAIL_BYTES, (resolvedSize - headTarget).coerceAtLeast(0L))
+            val tailOffset = (resolvedSize - tailBytes).coerceAtLeast(0L)
+            val tailPrefix = getDownloadedPrefixSize(accountId, fileId, tailOffset)
+            if (tailPrefix < tailBytes) {
+                Log.d(
+                    TAG_STREAM,
+                    "FastStart missing moov/index in first 1MB for fileId=$fileId; fetching tail=$tailBytes at offset=$tailOffset"
+                )
+                downloadFileWithRetry(accountId, fileId, offset = tailOffset, priority = 32)
+                waitForRangeWithCondition(
+                    accountId = accountId,
+                    fileId = fileId,
+                    offset = tailOffset,
+                    targetBytes = tailBytes,
+                    monitor = monitor
+                )
+            }
+            val resumeOffset = getDownloadedPrefixSize(accountId, fileId, 0L)
+            if (resumeOffset < resolvedSize) {
+                Log.d(
+                    TAG_STREAM,
+                    "FastStart tail loaded for fileId=$fileId; resuming sequential read-ahead at offset=$resumeOffset"
+                )
+                downloadFileWithRetry(accountId, fileId, offset = resumeOffset, priority = 32)
+            }
+        } else {
+            Log.d(TAG_STREAM, "FastStart index found in first 1MB for fileId=$fileId")
+        }
+        fastStartPreparedFiles.add(fileId)
+    }
+
+    private suspend fun waitForRangeWithCondition(
+        accountId: Long,
+        fileId: Int,
+        offset: Long,
+        targetBytes: Long,
+        monitor: StreamFileMonitor
+    ): Long = withContext(Dispatchers.IO) {
+        var prefix = getDownloadedPrefixSize(accountId, fileId, offset)
+        var lastGrowthTimeMs = System.currentTimeMillis()
+        var lastObservedPrefix = prefix
+        var stallRetries = 0
+
+        while (prefix < targetBytes && coroutineContext.isActive) {
+            val latest = monitor.latestInfo
+            if (latest?.isDownloadingCompleted == true) {
+                prefix = maxOf(prefix, getDownloadedPrefixSize(accountId, fileId, offset))
+                if (prefix >= targetBytes || latest.effectiveSize <= offset + prefix) break
+            }
+
+            monitor.awaitUpdate(WAIT_SLICE_MS)
+
+            val newPrefix = getDownloadedPrefixSize(accountId, fileId, offset)
+            if (newPrefix > lastObservedPrefix) {
+                lastObservedPrefix = newPrefix
+                lastGrowthTimeMs = System.currentTimeMillis()
+                stallRetries = 0
+            }
+            prefix = newPrefix
+            if (prefix >= targetBytes) break
+
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastGrowthTimeMs >= STALL_TIMEOUT_MS) {
+                stallRetries++
+                Log.w(
+                    TAG_STREAM,
+                    "FastStart stall (${nowMs - lastGrowthTimeMs}ms) fileId=$fileId offset=${offset + prefix} retry=$stallRetries/$MAX_TDLIB_DOWNLOAD_RETRIES"
+                )
+                if (stallRetries > MAX_TDLIB_DOWNLOAD_RETRIES) {
+                    throw IllegalStateException("Timed out preparing video stream after $MAX_TDLIB_DOWNLOAD_RETRIES retries")
+                }
+                downloadFileWithRetry(accountId, fileId, offset = offset + prefix, priority = 32)
+                lastGrowthTimeMs = System.currentTimeMillis()
+            }
+        }
+        prefix
     }
 
     suspend fun getFileInfo(accountId: Long, fileId: Int): TdFileInfo? {
@@ -406,6 +731,7 @@ class TdLibManager @Inject constructor(
 
     suspend fun refreshFileState(accountId: Long, fileId: Int): TdFileInfo? {
         val info = getFileInfo(accountId, fileId) ?: return null
+        onFileUpdateSignal(info)
         handleFileProgressUpdate(accountId, info)
         return info
     }
@@ -451,6 +777,10 @@ class TdLibManager @Inject constructor(
     }
 
     private fun handleTdUpdate(accountId: Long, gen: Long, update: TdUpdate) {
+        // Wake blocked streaming DataSources synchronously before dispatching DB coroutine work.
+        if (update is TdUpdate.FileProgress) {
+            onFileUpdateSignal(update.file)
+        }
         scope.launch {
             if (activeClientGen != gen) return@launch
             when (update) {
@@ -698,15 +1028,21 @@ class TdLibManager @Inject constructor(
                 state = state.name
             )
         )
+        file.supportsStreaming?.let { videoSupportsStreaming[file.fileId] = it }
         if (file.thumbnailFileId != null && file.thumbnailPath == null) {
             thumbnailFileToMessage[file.thumbnailFileId] = chatId to messageId
-            activeClient?.let { handle ->
-                runCatching { bridge.send(handle, bridge.buildDownloadFile(file.thumbnailFileId, priority = 8)) }
+            if (hasActiveStream()) {
+                deferredThumbnailFileIds.add(file.thumbnailFileId)
+            } else {
+                activeClient?.let { handle ->
+                    runCatching { bridge.send(handle, bridge.buildDownloadFile(file.thumbnailFileId, priority = 8)) }
+                }
             }
         }
     }
 
     private suspend fun maybeAutoDownloadFile(accountId: Long, file: TdMessageFile) {
+        if (hasActiveStream()) return
         if (file.isDownloaded || !file.localPath.isNullOrBlank()) return
         val currentPrefs = prefs.preferences.first()
         if (!currentPrefs.autoDownloadEnabled) return
@@ -837,7 +1173,98 @@ class TdLibManager @Inject constructor(
         runCatching { bridge.send(handle, bridge.buildFinishFileGeneration(gen.generationId, errMsg)) }
     }
 
+    private fun onFileUpdateSignal(file: TdFileInfo) {
+        val trackStream = file.id == activeStreamFileId.get() || streamMonitors.containsKey(file.id)
+        if (!trackStream) return
+        val monitor = getStreamMonitor(file.id)
+        monitor.onFileUpdate(file)
+
+        val total = file.effectiveSize.coerceAtLeast(1L)
+        val observed = if (file.isDownloadingCompleted) {
+            total
+        } else {
+            maxOf(file.downloadedSize, file.downloadedPrefixSize).coerceIn(0L, total)
+        }
+        val metrics = StreamMetrics(
+            fileId = file.id,
+            downloadedBytes = observed,
+            totalBytes = file.effectiveSize,
+            speedBytesPerSec = if (file.isDownloadingCompleted) 0L else monitor.speedBytesPerSec,
+            isComplete = file.isDownloadingCompleted
+        )
+        _streamMetrics.value = _streamMetrics.value.toMutableMap().apply {
+            put(file.id, metrics)
+        }
+    }
+
+    class StreamFileMonitor(val fileId: Int) {
+        val lock = ReentrantLock()
+        val condition: Condition = lock.newCondition()
+        val seekSeq = AtomicLong(0L)
+        @Volatile var latestInfo: TdFileInfo? = null
+        @Volatile var lastGrowthTimeMs: Long = System.currentTimeMillis()
+        @Volatile var lastObservedBytes: Long = 0L
+        @Volatile var lastSeekIssueMs: Long = 0L
+        @Volatile var speedBytesPerSec: Long = 0L
+        private var sampleBytes: Long = 0L
+        private var sampleTimeMs: Long = System.currentTimeMillis()
+
+        fun onFileUpdate(file: TdFileInfo) {
+            val nowMs = System.currentTimeMillis()
+            val observed = maxOf(
+                file.downloadedSize,
+                if (file.downloadOffset > 0L) file.downloadOffset + file.downloadedPrefixSize else file.downloadedPrefixSize
+            )
+            val elapsedMs = nowMs - sampleTimeMs
+            if (elapsedMs >= 400L) {
+                val delta = (observed - sampleBytes).coerceAtLeast(0L)
+                val instantSpeed = (delta * 1000L) / elapsedMs
+                speedBytesPerSec = if (delta == 0L && nowMs - lastGrowthTimeMs > 2_000L) {
+                    0L
+                } else if (speedBytesPerSec == 0L) {
+                    instantSpeed
+                } else {
+                    ((speedBytesPerSec * 6L) + (instantSpeed * 4L)) / 10L
+                }
+                sampleBytes = observed
+                sampleTimeMs = nowMs
+            }
+
+            lock.withLock {
+                val prev = latestInfo
+                val grew = observed > lastObservedBytes
+                val completedChanged = file.isDownloadingCompleted && prev?.isDownloadingCompleted != true
+                val pathChanged = !file.localPath.isNullOrBlank() && prev?.localPath.isNullOrBlank()
+                if (grew || completedChanged || pathChanged) {
+                    lastGrowthTimeMs = nowMs
+                    lastObservedBytes = maxOf(lastObservedBytes, observed)
+                }
+                latestInfo = file
+                condition.signalAll()
+            }
+        }
+
+        fun awaitUpdate(timeoutMs: Long) {
+            lock.withLock {
+                condition.await(timeoutMs, TimeUnit.MILLISECONDS)
+            }
+        }
+
+        fun wakeAll() {
+            lock.withLock {
+                condition.signalAll()
+            }
+        }
+    }
+
     companion object {
         private const val TAG_AUTH = "Auth"
+        const val TAG_STREAM = "Stream"
+        const val PAUSED_FOR_STREAM_MESSAGE = "Paused while streaming video"
+        private const val FAST_START_HEAD_BYTES = 1_048_576L // ~1 MB
+        private const val FAST_START_TAIL_BYTES = 3_145_728L // ~3 MB
+        private const val WAIT_SLICE_MS = 1_000L
+        private const val STALL_TIMEOUT_MS = 8_000L
+        private const val MAX_TDLIB_DOWNLOAD_RETRIES = 3
     }
 }
