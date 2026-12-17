@@ -311,7 +311,8 @@ class TdLibManager @Inject constructor(
             val filters: List<TdApi.SearchMessagesFilter> = listOf(
                 TdApi.SearchMessagesFilterDocument(),
                 TdApi.SearchMessagesFilterPhotoAndVideo(),
-                TdApi.SearchMessagesFilterAudio()
+                TdApi.SearchMessagesFilterAudio(),
+                TdApi.SearchMessagesFilterVoiceNote()
             )
             for (filter in filters) {
                 runCatching {

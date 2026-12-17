@@ -44,10 +44,13 @@ import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -61,6 +64,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,6 +82,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.update.AppUpdateStatus
 import com.example.domain.model.ThemeMode
 import com.example.presentation.ui.components.AccountSwitcherSheet
 import com.example.presentation.ui.components.NeumorphicButton
@@ -106,17 +111,28 @@ fun SettingsScreen(
     val showStorageStatsDialog by viewModel.showStorageStatsDialog.collectAsStateWithLifecycle()
     val isClearingCache by viewModel.isClearingCache.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
     var showAccountsSheet by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
+    var lastUpToDateToken by remember { mutableLongStateOf(updateState.upToDateNoticeToken) }
 
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val upToDateMessage = stringResource(R.string.update_settings_up_to_date)
+
     LaunchedEffect(statusMessage) {
         statusMessage?.let {
             snackbarHostState.showSnackbar(it)
             viewModel.clearStatusMessage()
+        }
+    }
+
+    LaunchedEffect(updateState.upToDateNoticeToken) {
+        if (updateState.upToDateNoticeToken > 0L && updateState.upToDateNoticeToken != lastUpToDateToken) {
+            lastUpToDateToken = updateState.upToDateNoticeToken
+            snackbarHostState.showSnackbar("$upToDateMessage (v${updateState.currentVersion})")
         }
     }
 
@@ -646,10 +662,9 @@ fun SettingsScreen(
                     )
                     NeumorphicCard(
                         modifier = Modifier.fillMaxWidth(),
-                        onClick = { showAboutDialog = true },
                         contentPadding = PaddingValues(16.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -667,10 +682,111 @@ fun SettingsScreen(
                                         modifier = Modifier.testTag("about_app_version")
                                     )
                                 }
-                                TextButton(onClick = { showAboutDialog = true }) {
+                                TextButton(
+                                    onClick = { showAboutDialog = true },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
                                     Text("Details")
                                 }
                             }
+
+                            SettingsDivider()
+
+                            val uStatus = updateState.status
+                            val isChecking = uStatus is AppUpdateStatus.Checking
+                            val hasUpdate = uStatus is AppUpdateStatus.Available ||
+                                uStatus is AppUpdateStatus.ReadyToInstall ||
+                                uStatus is AppUpdateStatus.Downloading ||
+                                updateState.latestInfo != null
+                            val updateSubtitle = when (uStatus) {
+                                is AppUpdateStatus.Checking -> stringResource(R.string.update_settings_checking)
+                                is AppUpdateStatus.Available -> "${uStatus.info.tagName} available on GitHub"
+                                is AppUpdateStatus.Downloading -> "Downloading ${uStatus.info.tagName} (${(uStatus.progress * 100).toInt()}%)"
+                                is AppUpdateStatus.ReadyToInstall -> "${uStatus.info.tagName} downloaded · Tap to install"
+                                is AppUpdateStatus.UpToDate -> stringResource(R.string.update_settings_up_to_date)
+                                is AppUpdateStatus.Error -> uStatus.message
+                                AppUpdateStatus.Idle -> "Check GitHub Releases for new versions"
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(neu.waterPrimary.copy(alpha = 0.13f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.SystemUpdateAlt,
+                                            contentDescription = null,
+                                            tint = if (hasUpdate) TeledruvwPalette.SuccessTeal else neu.waterPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = stringResource(R.string.update_settings_title),
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        Text(
+                                            text = updateSubtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = when {
+                                                hasUpdate -> TeledruvwPalette.SuccessTeal
+                                                uStatus is AppUpdateStatus.Error -> TeledruvwPalette.ErrorCoral
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.testTag("settings_update_status")
+                                        )
+                                    }
+                                }
+
+                                NeumorphicButton(
+                                    onClick = {
+                                        if (hasUpdate) viewModel.openUpdateDialog() else viewModel.checkForUpdates()
+                                    },
+                                    enabled = !isChecking,
+                                    modifier = Modifier.testTag("check_updates_button")
+                                ) {
+                                    if (isChecking) {
+                                        CircularProgressIndicator(
+                                            color = neu.waterPrimary,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    } else {
+                                        Text(
+                                            text = stringResource(
+                                                if (hasUpdate) R.string.update_settings_update else R.string.update_settings_check
+                                            ),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+
+                            SettingsDivider()
+
+                            SettingsToggleRow(
+                                icon = Icons.Filled.NotificationsActive,
+                                title = stringResource(R.string.update_settings_auto_title),
+                                subtitle = stringResource(R.string.update_settings_auto_subtitle),
+                                checked = prefs.autoCheckUpdatesEnabled,
+                                onCheckedChange = viewModel::setAutoCheckUpdatesEnabled,
+                                switchTestTag = "auto_check_updates_switch"
+                            )
 
                             Box(
                                 modifier = Modifier

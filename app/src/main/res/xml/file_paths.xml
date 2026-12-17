@@ -4,5 +4,6 @@
     <files-path name="downloads" path="downloads/" />
     <cache-path name="staging" path="staging/" />
     <cache-path name="camera_temp" path="camera_temp/" />
+    <cache-path name="updates" path="updates/" />
     <external-files-path name="ext_downloads" path="Downloads/" />
 </paths>

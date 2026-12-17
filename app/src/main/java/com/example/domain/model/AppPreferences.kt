@@ -20,7 +20,8 @@ data class AppPreferences(
     val maxConcurrentUploads: Int = 3,
     val autoCleanupDays: Int = 0, // 0 = disabled
     val biometricLockEnabled: Boolean = false,
-    val customDownloadTreeUri: String? = null
+    val customDownloadTreeUri: String? = null,
+    val autoCheckUpdatesEnabled: Boolean = true
 ) {
     val hasValidTelegramCredentials: Boolean
         get() = telegramApiId > 0 &&

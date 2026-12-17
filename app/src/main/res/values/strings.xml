@@ -23,4 +23,53 @@
     <string name="credits_cd_instagram">Open Instagram profile</string>
     <string name="credits_cd_facebook">Open Facebook profile</string>
     <string name="credits_link_open_error">Unable to open link on this device</string>
+
+    <!-- Common -->
+    <string name="common_retry">Retry</string>
+    <string name="common_cancel">Cancel</string>
+    <string name="common_close">Close</string>
+
+    <!-- Built-in Audio Player -->
+    <string name="audio_now_playing">Now Playing</string>
+    <string name="audio_buffering">Buffering…</string>
+    <string name="audio_loading">Loading audio…</string>
+    <string name="audio_streaming">Streaming</string>
+    <string name="audio_downloaded">Downloaded</string>
+    <string name="audio_tap_to_retry">Playback error · Tap to retry</string>
+    <string name="audio_open_external">External app</string>
+    <string name="audio_muted_hint">Audio is muted</string>
+    <string name="audio_cd_play">Play audio</string>
+    <string name="audio_cd_pause">Pause audio</string>
+    <string name="audio_cd_close">Close audio player</string>
+    <string name="audio_cd_stop">Stop playback</string>
+    <string name="audio_cd_previous">Previous track</string>
+    <string name="audio_cd_next">Next track</string>
+    <string name="audio_cd_rewind_10">Rewind 10 seconds</string>
+    <string name="audio_cd_forward_10">Forward 10 seconds</string>
+    <string name="audio_cd_repeat">Change repeat mode</string>
+    <string name="audio_cd_mute">Toggle mute</string>
+    <string name="audio_cd_download">Download audio</string>
+
+    <!-- GitHub Release Auto-Updater -->
+    <string name="update_available_title">Update Available</string>
+    <string name="update_downloading_title">Downloading Update</string>
+    <string name="update_ready_title">Ready to Install</string>
+    <string name="update_error_title">Update Failed</string>
+    <string name="update_whats_new">What\'s New</string>
+    <string name="update_no_notes">Includes bug fixes and improvements. Tap GitHub for full release details.</string>
+    <string name="update_now">Update Now</string>
+    <string name="update_install_now">Install Update</string>
+    <string name="update_allow_and_install">Allow &amp; Install</string>
+    <string name="update_permission_hint">Enable \"Allow from this source\" for Teledruvw, then return to finish installing.</string>
+    <string name="update_later">Later</string>
+    <string name="update_skip">Skip</string>
+    <string name="update_hide">Hide</string>
+    <string name="update_view_github">View on GitHub</string>
+    <string name="update_settings_title">App Updates</string>
+    <string name="update_settings_auto_title">Auto-check updates</string>
+    <string name="update_settings_auto_subtitle">Notify automatically when a new GitHub release APK is published</string>
+    <string name="update_settings_check">Check</string>
+    <string name="update_settings_checking">Checking…</string>
+    <string name="update_settings_update">Update</string>
+    <string name="update_settings_up_to_date">You\'re on the latest version</string>
 </resources>

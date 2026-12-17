@@ -303,8 +303,11 @@ fun FileListItemCard(
 @Composable
 private fun FileThumbnailContent(file: CloudFile) {
     val neu = LocalNeumorphicColors.current
-    val previewFile = (file.localPath ?: file.thumbnailPath)?.let { File(it) }?.takeIf { it.exists() }
-    if (previewFile != null && (file.category == FileCategory.IMAGES || file.category == FileCategory.VIDEOS)) {
+    val previewFile = when (file.category) {
+        FileCategory.AUDIO -> file.thumbnailPath?.let { File(it) }?.takeIf { it.exists() }
+        else -> (file.localPath ?: file.thumbnailPath)?.let { File(it) }?.takeIf { it.exists() }
+    }
+    if (previewFile != null && (file.category == FileCategory.IMAGES || file.category == FileCategory.VIDEOS || file.category == FileCategory.AUDIO)) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             AsyncImage(
                 model = previewFile,
@@ -312,14 +315,32 @@ private fun FileThumbnailContent(file: CloudFile) {
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            if (file.category == FileCategory.VIDEOS) {
+            if (file.category == FileCategory.VIDEOS || file.category == FileCategory.AUDIO) {
                 Icon(
                     imageVector = Icons.Filled.PlayCircle,
-                    contentDescription = "Video",
+                    contentDescription = if (file.category == FileCategory.VIDEOS) "Video" else "Play audio",
                     tint = Color.White.copy(alpha = 0.9f),
                     modifier = Modifier.size(28.dp)
                 )
             }
+        }
+    } else if (file.category == FileCategory.AUDIO) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = fileCategoryIcon(file.category),
+                contentDescription = file.category.label,
+                tint = neu.waterPrimary,
+                modifier = Modifier.size(26.dp)
+            )
+            Icon(
+                imageVector = Icons.Filled.PlayCircle,
+                contentDescription = "Play audio",
+                tint = neu.waterPrimary,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .size(16.dp)
+            )
         }
     } else {
         Icon(

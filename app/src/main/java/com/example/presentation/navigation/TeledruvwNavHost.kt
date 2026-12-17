@@ -4,10 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -36,6 +39,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,9 +62,12 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.toRoute
+import com.example.data.media.AudioPlaybackController
 import com.example.domain.model.Account
 import com.example.domain.model.AuthState
+import com.example.domain.model.CloudFile
 import com.example.presentation.allgroups.AllGroupsScreen
 import com.example.presentation.camera.CameraCaptureSheet
 import com.example.presentation.favorites.FavoritesScreen
@@ -74,6 +81,8 @@ import com.example.presentation.settings.SettingsScreen
 import com.example.presentation.splash.SplashScreen
 import com.example.presentation.transfers.TransfersScreen
 import com.example.presentation.ui.theme.LocalNeumorphicColors
+import com.example.presentation.viewer.AudioMiniPlayer
+import com.example.presentation.viewer.AudioPlayerSheet
 import com.example.presentation.viewer.MediaViewerScreen
 import com.example.presentation.viewer.VideoPlayerScreen
 import kotlinx.coroutines.launch
@@ -93,7 +102,10 @@ fun TeledruvwNavHost(
     currentAccount: Account?,
     activeTransferCount: Int,
     starredCount: Int,
-    initialShortcutAction: String?
+    initialShortcutAction: String?,
+    audioPlaybackController: AudioPlaybackController,
+    onDownloadAudio: (CloudFile) -> Unit,
+    onOpenExternalAudio: (CloudFile) -> Unit
 ) {
     val neu = LocalNeumorphicColors.current
     val navController = rememberNavController()
@@ -102,6 +114,9 @@ fun TeledruvwNavHost(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showCameraCaptureSheet by remember { mutableStateOf(false) }
+
+    val audioState by audioPlaybackController.state.collectAsStateWithLifecycle()
+    val audioStreamMetricsMap by audioPlaybackController.streamMetrics.collectAsStateWithLifecycle()
 
     val leftTabs = listOf(
         BottomNavTab(
@@ -148,6 +163,16 @@ fun TeledruvwNavHost(
             dest.hasRoute<SettingsRoute>()
     } ?: false
 
+    val showAudioMiniPlayer = currentDest?.let { dest ->
+        !(dest.hasRoute<SplashRoute>() ||
+            dest.hasRoute<LoginApiCredentialsRoute>() ||
+            dest.hasRoute<LoginPhoneRoute>() ||
+            dest.hasRoute<LoginCodeRoute>() ||
+            dest.hasRoute<LoginPasswordRoute>() ||
+            dest.hasRoute<MediaViewerRoute>() ||
+            dest.hasRoute<VideoPlayerRoute>())
+    } ?: false
+
     val navigateToTab: (Any) -> Unit = { target ->
         navController.navigate(target) {
             popUpTo(navController.graph.findStartDestination().id) {
@@ -177,11 +202,26 @@ fun TeledruvwNavHost(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (showTopLevelNav && !useRail) {
-                    NavigationBar(
-                        containerColor = neu.surfaceElevated,
-                        windowInsets = WindowInsets.navigationBars
-                    ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    val activeAudioMetrics = audioState.currentFile?.fileId?.let { audioStreamMetricsMap[it] }
+                    AudioMiniPlayer(
+                        visible = showAudioMiniPlayer,
+                        state = audioState,
+                        streamMetrics = activeAudioMetrics,
+                        onExpand = { audioPlaybackController.setSheetExpanded(true) },
+                        onTogglePlayPause = audioPlaybackController::togglePlayPause,
+                        onClose = audioPlaybackController::stopAndDismiss,
+                        modifier = if (showAudioMiniPlayer && audioState.hasActiveTrack && !(showTopLevelNav && !useRail)) {
+                            Modifier.navigationBarsPadding()
+                        } else {
+                            Modifier
+                        }
+                    )
+                    if (showTopLevelNav && !useRail) {
+                        NavigationBar(
+                            containerColor = neu.surfaceElevated,
+                            windowInsets = WindowInsets.navigationBars
+                        ) {
                         leftTabs.forEach { tab ->
                             val selected = isTabSelected(tab)
                             NavigationBarItem(
@@ -277,6 +317,7 @@ fun TeledruvwNavHost(
                                 modifier = Modifier.testTag(tab.testTag)
                             )
                         }
+                    }
                     }
                 }
             }
@@ -452,6 +493,9 @@ fun TeledruvwNavHost(
                             onOpenMediaViewer = { accId, cId, msgId ->
                                 navController.navigate(MediaViewerRoute(accId, cId, msgId))
                             },
+                            onPlayAudio = { file, queue ->
+                                audioPlaybackController.play(file, queue, expandSheet = true)
+                            },
                             onNavigateToLogin = {
                                 navController.navigate(LoginPhoneRoute) {
                                     popUpTo(0) { inclusive = true }
@@ -483,6 +527,9 @@ fun TeledruvwNavHost(
                                         searchQuery = query
                                     )
                                 )
+                            },
+                            onPlayAudio = { file, queue ->
+                                audioPlaybackController.play(file, queue, expandSheet = true)
                             }
                         )
                     }
@@ -493,6 +540,7 @@ fun TeledruvwNavHost(
 
                     composable<VideoPlayerRoute> { entry ->
                         val args = entry.toRoute<VideoPlayerRoute>()
+                        LaunchedEffect(Unit) { audioPlaybackController.pause() }
                         VideoPlayerScreen(
                             localPath = args.localPath,
                             title = args.title,
@@ -508,6 +556,9 @@ fun TeledruvwNavHost(
                         FavoritesScreen(
                             onOpenMediaViewer = { accId, cId, msgId ->
                                 navController.navigate(MediaViewerRoute(accId, cId, msgId))
+                            },
+                            onPlayAudio = { file, queue ->
+                                audioPlaybackController.play(file, queue, expandSheet = true)
                             }
                         )
                     }
@@ -535,6 +586,31 @@ fun TeledruvwNavHost(
             onError = { err ->
                 scope.launch { snackbarHostState.showSnackbar(err) }
             }
+        )
+    }
+
+    if (audioState.isSheetExpanded && audioState.hasActiveTrack) {
+        val activeAudioMetrics = audioState.currentFile?.fileId?.let { audioStreamMetricsMap[it] }
+        AudioPlayerSheet(
+            state = audioState,
+            streamMetrics = activeAudioMetrics,
+            onDismiss = { audioPlaybackController.setSheetExpanded(false) },
+            onTogglePlayPause = audioPlaybackController::togglePlayPause,
+            onSeekTo = audioPlaybackController::seekTo,
+            onRewind10 = { audioPlaybackController.seekBy(-10_000L) },
+            onForward10 = { audioPlaybackController.seekBy(10_000L) },
+            onSkipPrevious = audioPlaybackController::skipPrevious,
+            onSkipNext = audioPlaybackController::skipNext,
+            onCycleSpeed = audioPlaybackController::cyclePlaybackSpeed,
+            onCycleRepeat = audioPlaybackController::cycleRepeatMode,
+            onToggleMute = audioPlaybackController::toggleMute,
+            onRetry = audioPlaybackController::retry,
+            onDownload = { file ->
+                onDownloadAudio(file)
+                scope.launch { snackbarHostState.showSnackbar("Queued \"${file.name}\" for download") }
+            },
+            onOpenExternal = onOpenExternalAudio,
+            onStop = audioPlaybackController::stopAndDismiss
         )
     }
 }

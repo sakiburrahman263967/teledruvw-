@@ -68,6 +68,7 @@
 -keep class androidx.work.** { *; }
 -keep class com.example.data.worker.** { *; }
 -keep class com.example.data.media.** { *; }
+-keep,includedescriptorclasses class com.example.data.update.** { *; }
 -keep class androidx.media3.** { *; }
 -keepclassmembers class androidx.media3.** { *; }
 -keep class coil.** { *; }

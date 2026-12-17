@@ -64,7 +64,7 @@ data class CloudFile(
                     lowerName.endsWithAny(".mp4", ".mkv", ".mov", ".webm", ".3gp", ".ts", ".avi", ".flv", ".wmv") ->
                     FileCategory.VIDEOS
                 lowerMime.startsWith("audio/") ||
-                    lowerName.endsWithAny(".mp3", ".ogg", ".flac", ".wav", ".m4a", ".aac") ->
+                    lowerName.endsWithAny(".mp3", ".ogg", ".oga", ".opus", ".flac", ".wav", ".m4a", ".aac", ".amr", ".wma") ->
                     FileCategory.AUDIO
                 lowerMime == "application/vnd.android.package-archive" ||
                     lowerMime.contains("android.package-archive") ||

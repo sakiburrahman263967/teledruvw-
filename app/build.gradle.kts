@@ -18,8 +18,10 @@ android {
     applicationId = "com.aistudio.teledruvw.kqzmxp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0.0"
+    val propVersionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull()
+    val propVersionName = (project.findProperty("appVersionName") as? String)?.takeIf { it.isNotBlank() }
+    versionCode = propVersionCode ?: 1
+    versionName = propVersionName ?: "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

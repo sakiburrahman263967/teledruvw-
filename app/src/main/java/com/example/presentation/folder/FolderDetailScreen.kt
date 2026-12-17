@@ -94,6 +94,7 @@ fun FolderDetailScreen(
         sortOption: String,
         searchQuery: String
     ) -> Unit,
+    onPlayAudio: (CloudFile, List<CloudFile>) -> Unit = { _, _ -> },
     viewModel: FolderDetailViewModel = hiltViewModel()
 ) {
     val neu = LocalNeumorphicColors.current
@@ -151,6 +152,9 @@ fun FolderDetailScreen(
                 sortOption.name,
                 searchQuery
             )
+        } else if (file.category == FileCategory.AUDIO) {
+            val audioQueue = files.filter { it.category == FileCategory.AUDIO }.ifEmpty { listOf(file) }
+            onPlayAudio(file, audioQueue)
         } else if (file.state == FileTransferState.DOWNLOADED && !file.localPath.isNullOrBlank()) {
             viewModel.openExternal(file)
         } else {
@@ -485,7 +489,15 @@ fun FolderDetailScreen(
             onSaveToDevice = { viewModel.saveToDevice(file) },
             onShare = { viewModel.shareFile(file) },
             onDelete = { viewModel.deleteFile(file) },
-            onDismiss = { contextFile = null }
+            onDismiss = { contextFile = null },
+            onPlayAudio = if (file.category == FileCategory.AUDIO) {
+                {
+                    val audioQueue = files.filter { it.category == FileCategory.AUDIO }.ifEmpty { listOf(file) }
+                    onPlayAudio(file, audioQueue)
+                }
+            } else {
+                null
+            }
         )
     }
 }

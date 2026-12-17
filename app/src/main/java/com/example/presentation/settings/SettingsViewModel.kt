@@ -5,8 +5,11 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.prefs.UserPreferencesDataStore
+import com.example.data.update.AppUpdateManager
+import com.example.data.update.AppUpdateState
 import com.example.data.worker.CacheCleanupWorker
 import com.example.data.worker.TransferQueueManager
+import com.example.data.worker.UpdateCheckWorker
 import com.example.domain.model.Account
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.StorageStats
@@ -33,8 +36,11 @@ class SettingsViewModel @Inject constructor(
     private val accountRepository: AccountRepository,
     private val folderRepository: FolderRepository,
     private val fileRepository: FileRepository,
-    private val transferQueueManager: TransferQueueManager
+    private val transferQueueManager: TransferQueueManager,
+    private val appUpdateManager: AppUpdateManager
 ) : ViewModel() {
+
+    val updateState: StateFlow<AppUpdateState> = appUpdateManager.state
 
     val preferences: StateFlow<AppPreferences> = prefs.preferences
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppPreferences())
@@ -214,6 +220,25 @@ class SettingsViewModel @Inject constructor(
 
     fun setBiometricLockEnabled(enabled: Boolean) {
         viewModelScope.launch { prefs.setBiometricLockEnabled(enabled) }
+    }
+
+    // --- App Updates ---
+
+    fun checkForUpdates() {
+        viewModelScope.launch {
+            appUpdateManager.checkForUpdates(manual = true, silent = false)
+        }
+    }
+
+    fun openUpdateDialog() {
+        appUpdateManager.showDialogOrCheck()
+    }
+
+    fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setAutoCheckUpdatesEnabled(enabled)
+            UpdateCheckWorker.schedule(context, enabled)
+        }
     }
 
     fun clearStatusMessage() {

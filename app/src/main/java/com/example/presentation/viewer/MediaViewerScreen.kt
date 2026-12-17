@@ -86,6 +86,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -97,6 +99,7 @@ import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
 import androidx.navigation.toRoute
 import coil.compose.AsyncImage
+import com.example.data.media.AudioPlaybackController
 import com.example.data.media.TdFileDataSourceFactory
 import com.example.data.prefs.UserPreferencesDataStore
 import com.example.data.tdlib.StreamMetrics
@@ -152,7 +155,8 @@ class MediaViewerViewModel @Inject constructor(
     val tdLibManager: TdLibManager,
     private val fileExportHelper: FileExportHelper,
     private val prefs: UserPreferencesDataStore,
-    private val networkMonitor: NetworkMonitor
+    private val networkMonitor: NetworkMonitor,
+    private val audioPlaybackController: AudioPlaybackController
 ) : ViewModel() {
     private val route = savedStateHandle.toRoute<MediaViewerRoute>()
     val initialMessageId: Long = route.messageId
@@ -232,8 +236,15 @@ class MediaViewerViewModel @Inject constructor(
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
         val player = ExoPlayer.Builder(appContext)
             .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+            .setHandleAudioBecomingNoisy(true)
             .build()
 
         val listener = object : Player.Listener {
@@ -271,6 +282,7 @@ class MediaViewerViewModel @Inject constructor(
     }
 
     fun activateVideoPage(file: CloudFile) {
+        audioPlaybackController.pause()
         val player = getOrCreatePlayer(file)
 
         // Pause any non-active retained players without releasing the active one on rotation

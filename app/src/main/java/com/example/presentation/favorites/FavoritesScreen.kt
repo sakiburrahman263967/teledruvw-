@@ -45,6 +45,7 @@ import com.example.presentation.ui.theme.TeledruvwPalette
 @Composable
 fun FavoritesScreen(
     onOpenMediaViewer: (accountId: Long, chatId: Long, messageId: Long) -> Unit,
+    onPlayAudio: (CloudFile, List<CloudFile>) -> Unit = { _, _ -> },
     viewModel: FavoritesViewModel = hiltViewModel()
 ) {
     val files by viewModel.starredFiles.collectAsStateWithLifecycle()
@@ -138,6 +139,9 @@ fun FavoritesScreen(
                                     onClick = {
                                         if (file.category == FileCategory.IMAGES || file.category == FileCategory.VIDEOS) {
                                             onOpenMediaViewer(file.accountId, file.chatId, file.messageId)
+                                        } else if (file.category == FileCategory.AUDIO) {
+                                            val audioQueue = files.filter { it.category == FileCategory.AUDIO }.ifEmpty { listOf(file) }
+                                            onPlayAudio(file, audioQueue)
                                         } else if (file.state == FileTransferState.DOWNLOADED && !file.localPath.isNullOrBlank()) {
                                             viewModel.openExternal(file)
                                         } else {
@@ -166,7 +170,15 @@ fun FavoritesScreen(
             onSaveToDevice = { viewModel.saveToDevice(file) },
             onShare = { viewModel.shareFile(file) },
             onDelete = { viewModel.deleteFile(file) },
-            onDismiss = { contextFile = null }
+            onDismiss = { contextFile = null },
+            onPlayAudio = if (file.category == FileCategory.AUDIO) {
+                {
+                    val audioQueue = files.filter { it.category == FileCategory.AUDIO }.ifEmpty { listOf(file) }
+                    onPlayAudio(file, audioQueue)
+                }
+            } else {
+                null
+            }
         )
     }
 }

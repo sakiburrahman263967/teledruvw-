@@ -40,7 +40,8 @@ class UserPreferencesDataStore @Inject constructor(
             maxConcurrentUploads = (prefs[KEY_MAX_UPLOADS] ?: 3).coerceIn(1, 5),
             autoCleanupDays = prefs[KEY_AUTO_CLEANUP_DAYS] ?: 0,
             biometricLockEnabled = prefs[KEY_BIOMETRIC_LOCK] ?: false,
-            customDownloadTreeUri = prefs[KEY_CUSTOM_DOWNLOAD_URI]
+            customDownloadTreeUri = prefs[KEY_CUSTOM_DOWNLOAD_URI],
+            autoCheckUpdatesEnabled = prefs[KEY_AUTO_CHECK_UPDATES] ?: true
         )
     }
 
@@ -175,6 +176,41 @@ class UserPreferencesDataStore @Inject constructor(
         }
     }
 
+    suspend fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_AUTO_CHECK_UPDATES] = enabled
+        }
+    }
+
+    suspend fun getSkippedUpdateTag(): String? =
+        context.dataStore.data.map { it[KEY_SKIPPED_UPDATE_TAG] }.first()?.takeIf { it.isNotBlank() }
+
+    suspend fun setSkippedUpdateTag(tag: String?) {
+        context.dataStore.edit { prefs ->
+            if (tag.isNullOrBlank()) prefs.remove(KEY_SKIPPED_UPDATE_TAG)
+            else prefs[KEY_SKIPPED_UPDATE_TAG] = tag
+        }
+    }
+
+    suspend fun getLastNotifiedUpdateTag(): String? =
+        context.dataStore.data.map { it[KEY_LAST_NOTIFIED_UPDATE_TAG] }.first()?.takeIf { it.isNotBlank() }
+
+    suspend fun setLastNotifiedUpdateTag(tag: String?) {
+        context.dataStore.edit { prefs ->
+            if (tag.isNullOrBlank()) prefs.remove(KEY_LAST_NOTIFIED_UPDATE_TAG)
+            else prefs[KEY_LAST_NOTIFIED_UPDATE_TAG] = tag
+        }
+    }
+
+    suspend fun getLastUpdateCheckMs(): Long =
+        context.dataStore.data.map { it[KEY_LAST_UPDATE_CHECK_MS] ?: 0L }.first()
+
+    suspend fun setLastUpdateCheckMs(timestampMs: Long) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_LAST_UPDATE_CHECK_MS] = timestampMs
+        }
+    }
+
     companion object {
         private val KEY_ACTIVE_ACCOUNT_ID = longPreferencesKey("active_account_id")
         private val KEY_TELEGRAM_API_ID = intPreferencesKey("telegram_api_id")
@@ -192,5 +228,9 @@ class UserPreferencesDataStore @Inject constructor(
         private val KEY_BIOMETRIC_LOCK = booleanPreferencesKey("biometric_lock_enabled")
         private val KEY_CUSTOM_DOWNLOAD_URI = stringPreferencesKey("custom_download_tree_uri")
         private val KEY_OLDER_FOLDERS_BANNER_DISMISSED = booleanPreferencesKey("older_folders_banner_dismissed")
+        private val KEY_AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates_enabled")
+        private val KEY_SKIPPED_UPDATE_TAG = stringPreferencesKey("skipped_update_tag")
+        private val KEY_LAST_NOTIFIED_UPDATE_TAG = stringPreferencesKey("last_notified_update_tag")
+        private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
     }
 }

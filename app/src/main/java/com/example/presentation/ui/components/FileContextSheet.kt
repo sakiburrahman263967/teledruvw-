@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.CloudFile
+import com.example.domain.model.FileCategory
 import com.example.domain.model.FileTransferState
 import com.example.domain.model.TransferItem
 import com.example.domain.model.TransferState
@@ -48,7 +49,8 @@ fun FileContextSheet(
     onSaveToDevice: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onPlayAudio: (() -> Unit)? = null
 ) {
     val neu = LocalNeumorphicColors.current
     var showInfo by remember { mutableStateOf(false) }
@@ -93,6 +95,18 @@ fun FileContextSheet(
                 style = MaterialTheme.typography.titleLarge,
                 maxLines = 2
             )
+            if (file.category == FileCategory.AUDIO && onPlayAudio != null) {
+                ActionRowCard(
+                    icon = Icons.Filled.PlayArrow,
+                    label = "Play Audio",
+                    tint = neu.waterPrimary,
+                    onClick = {
+                        onPlayAudio()
+                        onDismiss()
+                    },
+                    modifier = Modifier.testTag("context_play_audio")
+                )
+            }
             ActionRowCard(
                 icon = if (file.isStarred) Icons.Filled.Star else Icons.Outlined.StarOutline,
                 label = if (file.isStarred) "Remove from Favorites" else "Add to Favorites",

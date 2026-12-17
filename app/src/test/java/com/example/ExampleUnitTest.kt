@@ -239,4 +239,73 @@ class ExampleUnitTest {
         assertEquals(524_288L, monitor.lastObservedBytes)
         assertEquals("/tmp/777.mp4", monitor.latestInfo?.localPath)
     }
+
+    @Test
+    fun audioFormattingAndExtensions_workCleanly() {
+        assertEquals("0:00", Formatters.formatDuration(0L))
+        assertEquals("0:00", Formatters.formatDuration(-500L))
+        assertEquals("0:09", Formatters.formatDuration(9_000L))
+        assertEquals("3:45", Formatters.formatDuration(225_000L))
+        assertEquals("1:02:05", Formatters.formatDuration(3_725_000L))
+
+        assertEquals(FileCategory.AUDIO, CloudFile.categorizeMimeAndName("application/octet-stream", "voice.opus"))
+        assertEquals(FileCategory.AUDIO, CloudFile.categorizeMimeAndName("application/octet-stream", "voice.oga"))
+        assertEquals(FileCategory.AUDIO, CloudFile.categorizeMimeAndName("application/octet-stream", "note.amr"))
+        assertEquals(FileCategory.AUDIO, CloudFile.categorizeMimeAndName("application/octet-stream", "song.wma"))
+    }
+
+    @Test
+    fun appUpdateManagerHelpers_compareVersionsParseNotesAndValidateUrls() {
+        assertTrue(com.example.data.update.AppUpdateManager.isNewerVersion("v1.0.12", "1.0.2"))
+        assertTrue(com.example.data.update.AppUpdateManager.isNewerVersion("v1.1.0", "1.0.99"))
+        assertTrue(com.example.data.update.AppUpdateManager.isNewerVersion("v1.0.0", "1.0.0-beta"))
+        assertFalse(com.example.data.update.AppUpdateManager.isNewerVersion("v1.0.5", "1.0.5"))
+        assertFalse(com.example.data.update.AppUpdateManager.isNewerVersion("v1.0.2", "1.0.12"))
+
+        val notes = """
+            ## What's New
+            
+            - Added built-in **audio** player (`ExoPlayer`)
+            * Added GitHub auto-updater by @sakibur in https://github.com/sakiburrahman263967/teledruvw-/pull/12
+            - Fixed streaming pause ([a1b2c3d](https://github.com/example/commit/a1b2c3d))
+            
+            **Full Changelog**: https://github.com/sakiburrahman263967/teledruvw-/compare/v1.0.1...v1.0.2
+            ---
+            Install **app-release.apk** below.
+        """.trimIndent()
+        val bullets = com.example.data.update.AppUpdateManager.parseChangelogBullets(notes)
+        assertEquals(
+            listOf(
+                "Added built-in audio player (ExoPlayer)",
+                "Added GitHub auto-updater",
+                "Fixed streaming pause"
+            ),
+            bullets
+        )
+
+        val assets = listOf(
+            com.example.data.update.GitHubAssetDto(
+                name = "app-debug.apk",
+                browserDownloadUrl = "https://github.com/sakiburrahman263967/teledruvw-/releases/download/v1.0.2/app-debug.apk",
+                size = 20_000_000L
+            ),
+            com.example.data.update.GitHubAssetDto(
+                name = "app-release.apk",
+                browserDownloadUrl = "https://github.com/sakiburrahman263967/teledruvw-/releases/download/v1.0.2/app-release.apk",
+                size = 12_000_000L
+            ),
+            com.example.data.update.GitHubAssetDto(
+                name = "app-release.apk",
+                browserDownloadUrl = "https://evil.example.com/app-release.apk",
+                size = 1_000L
+            )
+        )
+        val picked = com.example.data.update.AppUpdateManager.selectBestApkAsset(assets)
+        assertEquals("app-release.apk", picked?.name)
+        assertTrue(picked?.browserDownloadUrl?.startsWith("https://github.com/") == true)
+
+        assertTrue(com.example.data.update.AppUpdateManager.isTrustedGitHubUrl("https://objects.githubusercontent.com/foo.apk"))
+        assertFalse(com.example.data.update.AppUpdateManager.isTrustedGitHubUrl("http://github.com/foo.apk"))
+        assertFalse(com.example.data.update.AppUpdateManager.isTrustedGitHubUrl("https://evil-github.com/foo.apk"))
+    }
 }

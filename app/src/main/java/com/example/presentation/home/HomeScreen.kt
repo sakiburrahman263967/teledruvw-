@@ -95,6 +95,7 @@ fun HomeScreen(
     onOpenFolder: (accountId: Long, chatId: Long) -> Unit,
     onOpenAllGroups: () -> Unit,
     onOpenMediaViewer: (accountId: Long, chatId: Long, messageId: Long) -> Unit,
+    onPlayAudio: (CloudFile, List<CloudFile>) -> Unit = { _, _ -> },
     onNavigateToLogin: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel()
 ) {
@@ -514,6 +515,9 @@ fun HomeScreen(
                                             onClick = {
                                                 if (file.category == FileCategory.IMAGES || file.category == FileCategory.VIDEOS) {
                                                     onOpenMediaViewer(file.accountId, file.chatId, file.messageId)
+                                                } else if (file.category == FileCategory.AUDIO) {
+                                                    val audioQueue = globalFiles.filter { it.category == FileCategory.AUDIO }.ifEmpty { listOf(file) }
+                                                    onPlayAudio(file, audioQueue)
                                                 } else if (file.state == FileTransferState.DOWNLOADED && !file.localPath.isNullOrBlank()) {
                                                     viewModel.openExternalFile(file)
                                                 } else {
@@ -665,7 +669,15 @@ fun HomeScreen(
             onSaveToDevice = { viewModel.saveFileToDevice(file) },
             onShare = { viewModel.shareSearchFile(file) },
             onDelete = { viewModel.deleteSearchFile(file) },
-            onDismiss = { contextFile = null }
+            onDismiss = { contextFile = null },
+            onPlayAudio = if (file.category == FileCategory.AUDIO) {
+                {
+                    val audioQueue = globalFiles.filter { it.category == FileCategory.AUDIO }.ifEmpty { listOf(file) }
+                    onPlayAudio(file, audioQueue)
+                }
+            } else {
+                null
+            }
         )
     }
 }

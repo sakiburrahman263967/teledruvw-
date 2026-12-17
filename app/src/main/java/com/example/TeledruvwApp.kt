@@ -8,6 +8,7 @@ import coil.ImageLoaderFactory
 import coil.decode.VideoFrameDecoder
 import com.example.data.prefs.UserPreferencesDataStore
 import com.example.data.worker.CacheCleanupWorker
+import com.example.data.worker.UpdateCheckWorker
 import com.example.domain.model.AuthState
 import com.example.domain.repository.AccountRepository
 import com.example.domain.repository.TransferRepository
@@ -65,8 +66,9 @@ class TeledruvwApp : Application(), Configuration.Provider, ImageLoaderFactory {
         }
 
         appScope.launch {
-            val autoDays = prefs.preferences.first().autoCleanupDays
-            CacheCleanupWorker.schedule(this@TeledruvwApp, autoDays > 0)
+            val currentPrefs = prefs.preferences.first()
+            CacheCleanupWorker.schedule(this@TeledruvwApp, currentPrefs.autoCleanupDays > 0)
+            UpdateCheckWorker.schedule(this@TeledruvwApp, currentPrefs.autoCheckUpdatesEnabled)
         }
     }
 
