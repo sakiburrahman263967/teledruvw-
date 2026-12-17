@@ -11,8 +11,9 @@
 ![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
 ![TDLib](https://img.shields.io/badge/Telegram-TDLib-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)
 ![Size](https://img.shields.io/badge/APK-~44%20MB-2EC4B6?style=for-the-badge)
+[![Web App](https://img.shields.io/badge/Web%20App-Live-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://teledruvw-web.vercel.app)
 
-**[📥 Download](#-download) · [✨ Features](#-features) · [🚀 Quick start](#-get-started-in-2-minutes) · [🛠 Tech stack](#-tech-stack) · [🔨 Build](#-build-it-yourself) · [❓ FAQ](#-faq--troubleshooting)**
+**[📥 Download](#-download) · [🌐 Web App](#-web-app) · [✨ Features](#-features) · [🚀 Quick start](#-get-started-in-2-minutes) · [🛠 Tech stack](#-tech-stack) · [🔨 Build](#-build-it-yourself) · [❓ FAQ](#-faq--troubleshooting)**
 
 </div>
 
@@ -23,6 +24,40 @@
 Get the latest APK from the **[Releases page](https://github.com/sakiburrahman263967/teledruvw-/releases)** and install it on your Android phone. No computer needed.
 
 > 💡 **Tip:** grab `app-release.apk`. It is the R8-minified build, only **~44 MB** (down from ~115 MB).
+
+> 🌐 **No install?** Use Teledruvw right in your browser: **[teledruvw-web.vercel.app](https://teledruvw-web.vercel.app)**
+
+**Latest release — v1.0.16:** built-in audio player (listen to music/audio files inside the app) and in-app update checker with installer, so new GitHub releases reach you inside the app.
+
+---
+
+## 🌐 Web App
+
+Teledruvw also runs **fully in your browser** — no install, no backend:
+
+### 👉 [teledruvw-web.vercel.app](https://teledruvw-web.vercel.app)
+
+Built with **React + TypeScript + Vite** and **GramJS** (Telegram MTProto over WebSocket), deployed on **Vercel** from the [`web/`](web/) folder. Your API ID, API Hash and session string stay **strictly in your browser's localStorage** and connect directly to Telegram servers.
+
+| | Web feature |
+|---|---|
+| 🔑 | 4-step login: API credentials → phone → OTP → 2FA, with flood-wait countdown |
+| 📁 | My Folders, All Groups, Saved Messages, Favorites |
+| 🔎 | In-chat and global search with media filters |
+| ⬆️⬇️ | Drag-and-drop chunked uploads, cancellable downloads with progress |
+| 🎬🎵 | Fullscreen image lightbox, video player, docked audio player with playlist |
+| 🎨 | Neumorphism + water-wave design, Light/Dark theme |
+
+Run it locally:
+
+```bash
+cd web
+npm install
+npm run dev      # local development
+npm run build    # production build -> web/dist
+```
+
+Deploy your own copy: import this repo on [Vercel](https://vercel.com/new), set **Root Directory** to `web`, and deploy — `vercel.json` SPA rewrites are already included.
 
 ---
 
@@ -155,6 +190,7 @@ Teledruvw turns your personal Telegram account into a Google Drive-style cloud. 
 | Media | Coil, Media3 ExoPlayer with a custom TDLib `DataSource` |
 | Background work | WorkManager |
 | SDK | Min SDK 24 · Target SDK 36 |
+| Web app | React + TypeScript + Vite, GramJS (MTProto WebSocket), Vercel |
 
 ---
 
@@ -171,7 +207,7 @@ gradle :app:assembleRelease
 gradle :app:testDebugUnitTest
 ```
 
-No API keys or `.env` files are needed at build time. Every push to `main` builds the APKs with GitHub Actions and publishes them to **Releases**.
+No API keys or `.env` files are needed at build time. Every push to `main` builds the APKs with GitHub Actions and publishes them to **Releases**, and Vercel redeploys the [web app](https://teledruvw-web.vercel.app) automatically.
 
 ---
 
@@ -214,7 +250,9 @@ In your own Telegram account, inside the group, channel or Saved Messages you ch
 - [ ] 🔐 Optional client-side encryption before upload
 - [ ] 🧩 Splitting and joining files larger than 2 GB
 - [ ] 🏷️ Tags and custom collections
-- [ ] 🔎 Global search across all folders
+- [x] 🌐 Web version (browser Telegram cloud drive) — live at [teledruvw-web.vercel.app](https://teledruvw-web.vercel.app)
+- [x] 🎵 Built-in audio player + in-app update checker (v1.0.16)
+- [ ] 🔎 Global search across all folders (Android)
 - [ ] 📤 Share links and multi-file share sheet
 
 ---
@@ -230,7 +268,7 @@ In your own Telegram account, inside the group, channel or Saved Messages you ch
 
 <div align="center">
 
-Made with 💧 and Kotlin by **[Sakibur Rahman](https://github.com/sakiburrahman263967)**
+Made with 💧, Kotlin and React by **[Sakibur Rahman](https://github.com/sakiburrahman263967)**
 
 ⭐ Star the repo if Teledruvw is useful to you.
 
