@@ -61,6 +61,20 @@ Deploy your own copy: import this repo on [Vercel](https://vercel.com/new), set 
 
 ---
 
+## 📸 Screenshots
+
+**Web app — folder upload in action:**
+
+![Teledruvw web folder upload](docs/screenshots/web-folder-upload.gif)
+
+**Android app:**
+
+| My Folders | Settings | Storage & Updates | About |
+|---|---|---|---|
+| ![My Folders](docs/screenshots/android-my-folders.jpg) | ![Settings](docs/screenshots/android-settings.jpg) | ![Storage and updates](docs/screenshots/android-storage-updates.jpg) | ![About](docs/screenshots/android-about.jpg) |
+
+---
+
 ## 💾 Free, Generous Storage
 
 Your Telegram account **is** your drive. Photos, videos, documents, APKs, archives, everything lives in your own groups, channels and Saved Messages.
