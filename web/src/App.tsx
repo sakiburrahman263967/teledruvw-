@@ -5,6 +5,12 @@ import { CreateFolderModal } from './components/CreateFolderModal';
 import { CreditsModal } from './components/CreditsModal';
 import { DialogList } from './components/DialogList';
 import { FileBrowser } from './components/FileBrowser';
+import {
+  DuplicatePromptModal,
+  FolderUploadCompleteModal,
+} from './components/FolderUploadDialogs';
+import { FolderUploadQueuePanel } from './components/FolderUploadQueuePanel';
+import { FolderUploadSummaryModal } from './components/FolderUploadSummaryModal';
 import { ImageLightbox } from './components/ImageLightbox';
 import { LoginFlow } from './components/LoginFlow';
 import { Sidebar } from './components/Sidebar';
@@ -12,6 +18,7 @@ import { ToastContainer } from './components/ToastContainer';
 import { TransferTray } from './components/TransferTray';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { WaterBackground } from './components/WaterBackground';
+import { useFolderUploadQueue } from './hooks/useFolderUploadQueue';
 import { telegramService } from './services/telegramService';
 import type {
   AudioPlayerState,
@@ -19,7 +26,9 @@ import type {
   DialogSummary,
   FavoriteFileRecord,
   FileCategory,
+  FolderUploadSummary,
   NavSection,
+  ScannedFolderBatch,
   StoredAuth,
   TelegramUserInfo,
   ThemeMode,
@@ -102,6 +111,8 @@ export const App: React.FC = () => {
 
   const [showCredits, setShowCredits] = useState(false);
   const [showCreateFolder, setShowCreateFolder] = useState(false);
+  const [pendingFolderBatch, setPendingFolderBatch] = useState<ScannedFolderBatch | null>(null);
+  const resetFolderQueueRef = useRef<() => void>(() => undefined);
 
   const [lightbox, setLightbox] = useState<{ images: CloudFileItem[]; index: number } | null>(null);
   const [videoItem, setVideoItem] = useState<CloudFileItem | null>(null);
@@ -227,6 +238,8 @@ export const App: React.FC = () => {
     for (const t of transfers) {
       if (t.status === 'active') t.abortController.abort();
     }
+    resetFolderQueueRef.current();
+    setPendingFolderBatch(null);
     await telegramService.logout();
     clearStoredAuth();
     setUser(null);
@@ -500,6 +513,97 @@ export const App: React.FC = () => {
     [activeChatId, activeChatTitle, chatSearchApplied, pushToast, updateTransfer, user],
   );
 
+  const handleEnsureFolderGroup = useCallback(
+    async (folderName: string): Promise<{ dialog: DialogSummary; created: boolean }> => {
+      if (!user) throw new Error('Not signed in');
+      const normalized = folderName.trim().toLowerCase();
+      const existing = dialogs.find(
+        (d) =>
+          (d.kind === 'group' || d.kind === 'channel') &&
+          d.title.trim().toLowerCase() === normalized,
+      );
+      if (existing) {
+        return { dialog: existing, created: false };
+      }
+      const created = await telegramService.createFolder(folderName.trim(), false, true);
+      setDialogs((prev) => [created, ...prev.filter((d) => d.id !== created.id)]);
+      setMyFolderIds((prev) => {
+        const next = Array.from(new Set([created.id, ...prev]));
+        saveMyFolderIds(user.id, next);
+        return next;
+      });
+      return { dialog: created, created: true };
+    },
+    [dialogs, user],
+  );
+
+  const handleFolderFileUploaded = useCallback(
+    (uploaded: CloudFileItem) => {
+      if (activeChatId === uploaded.chatId && chatSearchApplied === '' && chatCategory === 'all') {
+        setChatItems((prev) => [uploaded, ...prev.filter((i) => i.key !== uploaded.key)]);
+      }
+    },
+    [activeChatId, chatCategory, chatSearchApplied],
+  );
+
+  const handleFolderBatchFinished = useCallback(
+    (summary: FolderUploadSummary, touchedChatIds: string[]) => {
+      const kind: ToastKind =
+        summary.failed > 0 ? 'error' : summary.uploaded > 0 ? 'success' : 'info';
+      const statusLabel =
+        summary.cancelled > 0 && summary.uploaded === 0
+          ? 'Folder upload cancelled.'
+          : `Folder "${summary.label}": uploaded ${summary.uploaded}, skipped ${summary.skipped}, failed ${summary.failed}.`;
+      pushToast(kind, statusLabel);
+
+      if (activeChatId && touchedChatIds.includes(activeChatId)) {
+        void loadChatMessages(activeChatId, activeChatTitle, chatCategory, chatSearchApplied, 0);
+      }
+      if (user && summary.createdGroups.length > 0) {
+        void loadDialogs(user);
+      }
+    },
+    [
+      activeChatId,
+      activeChatTitle,
+      chatCategory,
+      chatSearchApplied,
+      loadChatMessages,
+      loadDialogs,
+      pushToast,
+      user,
+    ],
+  );
+
+  const folderQueue = useFolderUploadQueue({
+    dialogs,
+    isPremium: user?.isPremium,
+    onEnsureFolderGroup: handleEnsureFolderGroup,
+    onFileUploaded: handleFolderFileUploaded,
+    onBatchFinished: handleFolderBatchFinished,
+  });
+  resetFolderQueueRef.current = folderQueue.resetOnLogout;
+
+  const handleFolderSelected = useCallback(
+    (batch: ScannedFolderBatch) => {
+      if (
+        folderQueue.queueState === 'running' ||
+        folderQueue.queueState === 'paused' ||
+        folderQueue.queueState === 'flood-wait' ||
+        folderQueue.queueState === 'network-paused'
+      ) {
+        pushToast('info', 'A folder upload is already active. Wait for it to finish or cancel it first.');
+        return;
+      }
+      if (batch.files.length === 0) {
+        pushToast('info', `"${batch.rootLabel}" is empty (0 files found).`);
+        return;
+      }
+      setPendingFolderBatch(batch);
+    },
+    [folderQueue.queueState, pushToast],
+  );
+
   const handleOpenFile = useCallback(
     (item: CloudFileItem, allVisible: CloudFileItem[]) => {
       if (item.category === 'images') {
@@ -701,6 +805,7 @@ export const App: React.FC = () => {
                 }
               }}
               onUploadFiles={handleUploadFiles}
+              onUploadFolder={handleFolderSelected}
               onOpenFile={handleOpenFile}
               onDownloadFile={handleDownloadFile}
               onToggleFavorite={handleToggleFavorite}
@@ -718,6 +823,20 @@ export const App: React.FC = () => {
         }}
         onDismiss={(id) => setTransfers((prev) => prev.filter((t) => t.id !== id))}
         onClearFinished={() => setTransfers((prev) => prev.filter((t) => t.status === 'active'))}
+      />
+
+      <FolderUploadQueuePanel
+        visible={folderQueue.visible}
+        label={folderQueue.label}
+        queueState={folderQueue.queueState}
+        items={folderQueue.items}
+        floodSecondsRemaining={folderQueue.floodSecondsRemaining}
+        hasAudioBar={hasAudio}
+        onPause={folderQueue.pause}
+        onResume={folderQueue.resume}
+        onCancelAll={folderQueue.cancelAll}
+        onRetryFailed={folderQueue.retryFailed}
+        onDismiss={folderQueue.dismissPanel}
       />
 
       <AudioPlayerBar
@@ -762,6 +881,38 @@ export const App: React.FC = () => {
       )}
 
       {showCredits && <CreditsModal onClose={() => setShowCredits(false)} />}
+
+      {pendingFolderBatch && user && (
+        <FolderUploadSummaryModal
+          batch={pendingFolderBatch}
+          dialogs={dialogs}
+          myFolderIds={myFolderSet}
+          savedMessagesId={user.id}
+          defaultChatId={activeChatId ?? user.id}
+          isPremium={user.isPremium}
+          onCancel={() => setPendingFolderBatch(null)}
+          onStart={(config) => {
+            const batch = pendingFolderBatch;
+            setPendingFolderBatch(null);
+            folderQueue.startBatch(batch, config);
+          }}
+        />
+      )}
+
+      {folderQueue.duplicatePrompt && (
+        <DuplicatePromptModal
+          prompt={folderQueue.duplicatePrompt}
+          onDecide={folderQueue.resolveDuplicate}
+        />
+      )}
+
+      {folderQueue.completionSummary && (
+        <FolderUploadCompleteModal
+          summary={folderQueue.completionSummary}
+          onRetryFailed={folderQueue.retryFailed}
+          onClose={folderQueue.dismissSummary}
+        />
+      )}
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </>

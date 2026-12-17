@@ -21,6 +21,7 @@ export interface TelegramUserInfo {
   username: string;
   phone: string;
   displayName: string;
+  isPremium?: boolean;
 }
 
 export type DialogKind = 'saved' | 'channel' | 'group' | 'user';
@@ -102,3 +103,87 @@ export interface AudioPlayerState {
   playlist: CloudFileItem[];
   index: number;
 }
+
+export type FolderStructureMode = 'caption-path' | 'group-per-folder';
+
+export interface ScannedFolderFile {
+  id: string;
+  file: File;
+  name: string;
+  relativePath: string;
+  topLevelFolder: string;
+  size: number;
+  mimeType: string;
+  category: Exclude<FileCategory, 'all'>;
+  isHidden: boolean;
+  isEmpty: boolean;
+}
+
+export interface ScannedFolderBatch {
+  rootLabel: string;
+  topLevelFolders: string[];
+  hasDirectory: boolean;
+  files: ScannedFolderFile[];
+  scannedAt: number;
+}
+
+export interface FolderUploadConfig {
+  destinationChatId: string;
+  destinationChatTitle: string;
+  structureMode: FolderStructureMode;
+  skipHidden: boolean;
+  concurrency: 1 | 2 | 3;
+}
+
+export type FolderUploadItemStatus =
+  | 'pending'
+  | 'uploading'
+  | 'done'
+  | 'failed'
+  | 'skipped'
+  | 'cancelled';
+
+export interface FolderUploadItem {
+  id: string;
+  file: File;
+  name: string;
+  relativePath: string;
+  topLevelFolder: string;
+  size: number;
+  status: FolderUploadItemStatus;
+  loaded: number;
+  total: number;
+  destinationChatId?: string;
+  destinationChatTitle?: string;
+  reason?: string;
+}
+
+export type FolderQueueState =
+  | 'idle'
+  | 'running'
+  | 'paused'
+  | 'flood-wait'
+  | 'network-paused'
+  | 'done'
+  | 'cancelled';
+
+export type DuplicateDecision = 'skip' | 'upload';
+
+export interface DuplicatePromptState {
+  fileName: string;
+  relativePath: string;
+  destinationTitle: string;
+  fileSize: number;
+}
+
+export interface FolderUploadSummary {
+  label: string;
+  uploaded: number;
+  skipped: number;
+  failed: number;
+  cancelled: number;
+  totalBytesUploaded: number;
+  createdGroups: string[];
+  issues: Array<{ relativePath: string; status: 'failed' | 'skipped'; reason: string }>;
+}
+

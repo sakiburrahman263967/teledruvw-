@@ -54,7 +54,7 @@ function createAbortError(): Error {
   return err;
 }
 
-function isAbortError(err: unknown): boolean {
+export function isAbortError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const record = err as Record<string, unknown>;
   const name = String(record.name ?? '');
@@ -123,6 +123,7 @@ function mapUser(user: Api.User): TelegramUserInfo {
     username,
     phone,
     displayName,
+    isPremium: Boolean(user.premium),
   };
 }
 
@@ -388,6 +389,26 @@ class TelegramService {
 
   private managedUrls = new Set<string>();
   private mediaQueue = new ConcurrencyQueue(THUMB_CONCURRENCY);
+  private floodSurfaceCount = 0;
+  private savedFloodThreshold = 15;
+
+  private async withSurfacedFloodWait<T>(enabled: boolean, fn: () => Promise<T>): Promise<T> {
+    if (!enabled || !this.client) return fn();
+    const client = this.client;
+    if (this.floodSurfaceCount === 0) {
+      this.savedFloodThreshold = client.floodSleepThreshold;
+      client.floodSleepThreshold = 0;
+    }
+    this.floodSurfaceCount += 1;
+    try {
+      return await fn();
+    } finally {
+      this.floodSurfaceCount = Math.max(0, this.floodSurfaceCount - 1);
+      if (this.floodSurfaceCount === 0 && this.client === client) {
+        client.floodSleepThreshold = this.savedFloodThreshold;
+      }
+    }
+  }
 
   private createClient(apiId: number, apiHash: string, sessionString: string): TelegramClient {
     const stringSession = new sessions.StringSession(sessionString);
@@ -647,20 +668,26 @@ class TelegramService {
     return summaries;
   }
 
-  async createFolder(title: string, isChannel: boolean): Promise<DialogSummary> {
+  async createFolder(
+    title: string,
+    isChannel: boolean,
+    surfaceFloodWait = false,
+  ): Promise<DialogSummary> {
     const client = this.requireClient();
     const cleaned = title.trim();
     if (!cleaned) {
       throw new Error('Folder name cannot be empty.');
     }
 
-    const updates = await client.invoke(
-      new Api.channels.CreateChannel({
-        title: cleaned,
-        about: 'Teledruvw personal cloud folder',
-        broadcast: isChannel,
-        megagroup: !isChannel,
-      }),
+    const updates = await this.withSurfacedFloodWait(surfaceFloodWait, () =>
+      client.invoke(
+        new Api.channels.CreateChannel({
+          title: cleaned,
+          about: 'Teledruvw personal cloud folder',
+          broadcast: isChannel,
+          megagroup: !isChannel,
+        }),
+      ),
     );
 
     let createdChannel: Api.Channel | undefined;
@@ -998,16 +1025,54 @@ class TelegramService {
     }
   }
 
+  async fetchExistingFileNames(
+    chatId: string,
+    maxMessages = 1000,
+    signal?: AbortSignal,
+  ): Promise<Set<string>> {
+    const names = new Set<string>();
+    const client = this.requireClient();
+    const entity = await this.resolveEntity(chatId);
+    const title = this.dialogTitleMap.get(chatId) ?? '';
+    let offsetId = 0;
+    let scanned = 0;
+
+    while (scanned < maxMessages) {
+      if (signal?.aborted) throw createAbortError();
+      const batch = await client.getMessages(entity, {
+        limit: Math.min(100, maxMessages - scanned),
+        offsetId,
+      });
+      if (batch.length === 0) break;
+      let minId = offsetId;
+      for (const msg of batch) {
+        if (!(msg instanceof Api.Message)) continue;
+        if (minId === 0 || msg.id < minId) minId = msg.id;
+        const mapped = mapMessageToFile(msg, chatId, title);
+        if (mapped) {
+          names.add(mapped.name.toLowerCase());
+        }
+      }
+      scanned += batch.length;
+      if (batch.length < 100 || minId <= 1 || minId === offsetId) break;
+      offsetId = minId;
+    }
+
+    return names;
+  }
+
   async uploadFile(
     chatId: string,
     chatTitle: string,
     file: File,
     onProgress?: (loaded: number, total: number) => void,
     signal?: AbortSignal,
+    options?: { caption?: string; surfaceFloodWait?: boolean },
   ): Promise<CloudFileItem | null> {
     if (signal?.aborted) throw createAbortError();
     const client = this.requireClient();
     const entity = await this.resolveEntity(chatId);
+    const surfaceFloodWait = Boolean(options?.surfaceFloodWait);
 
     if (file.size === 0) {
       throw new Error(`Cannot upload empty file "${file.name}".`);
@@ -1050,11 +1115,11 @@ class TelegramService {
                 filePart: partIndex,
                 bytes,
               });
-          await client.invoke(request);
+          await this.withSurfacedFloodWait(surfaceFloodWait, () => client.invoke(request));
           break;
         } catch (err) {
           const waitSec = extractFloodWaitSeconds(err);
-          if (waitSec !== null && waitSec <= 20) {
+          if (!surfaceFloodWait && waitSec !== null && waitSec <= 20) {
             await sleep(waitSec * 1000, signal);
             continue;
           }
@@ -1102,7 +1167,26 @@ class TelegramService {
       attributes,
     });
 
-    const sent = await client.sendFile(entity, { file: media });
+    const rawCaption = (options?.caption ?? '').trim();
+    const maxCaption = this.currentUser?.isPremium ? 2048 : 1024;
+    const caption =
+      rawCaption.length > maxCaption ? `${rawCaption.slice(0, maxCaption - 1)}…` : rawCaption;
+
+    const sendProgress: ProgressCallbackFn = (progress) => {
+      if (signal?.aborted) {
+        sendProgress.isCanceled = true;
+        return;
+      }
+      if (progress >= 1) onProgress?.(total, total);
+    };
+
+    const sent = await this.withSurfacedFloodWait(surfaceFloodWait, () =>
+      client.sendFile(entity, {
+        file: media,
+        progressCallback: sendProgress,
+        ...(caption ? { caption, formattingEntities: [] } : {}),
+      }),
+    );
     if (sent instanceof Api.Message) {
       const mapped = mapMessageToFile(sent, chatId, chatTitle);
       if (mapped) {

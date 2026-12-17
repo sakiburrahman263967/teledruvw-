@@ -5,6 +5,7 @@ import {
   File,
   FileText,
   FolderOpen,
+  FolderUp,
   Film,
   Image as ImageIcon,
   LayoutGrid,
@@ -21,7 +22,13 @@ import {
   X,
 } from 'lucide-react';
 import { telegramService } from '../services/telegramService';
-import type { CloudFileItem, FileCategory, ViewMode } from '../types';
+import type { CloudFileItem, FileCategory, ScannedFolderBatch, ViewMode } from '../types';
+import {
+  dataTransferContainsDirectory,
+  scanDataTransfer,
+  scanFileList,
+  supportsDirectoryPicker,
+} from '../utils/folderScan';
 import { formatBytes, formatDate, formatDuration } from '../utils/format';
 
 interface LazyThumbProps {
@@ -163,6 +170,7 @@ interface FileBrowserProps {
   onRefresh: () => void;
   onLoadMore: () => void;
   onUploadFiles: (files: FileList | File[]) => void;
+  onUploadFolder?: (batch: ScannedFolderBatch) => void;
   onOpenFile: (item: CloudFileItem, allVisible: CloudFileItem[]) => void;
   onDownloadFile: (item: CloudFileItem) => void;
   onToggleFavorite: (item: CloudFileItem) => void;
@@ -191,14 +199,25 @@ export const FileBrowser: React.FC<FileBrowserProps> = ({
   onRefresh,
   onLoadMore,
   onUploadFiles,
+  onUploadFolder,
   onOpenFile,
   onDownloadFile,
   onToggleFavorite,
 }) => {
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [dragOver, setDragOver] = useState(false);
+  const [scanningFolder, setScanningFolder] = useState(false);
   const dragCounter = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const folderPickerSupported = useMemo(() => supportsDirectoryPicker(), []);
+
+  useEffect(() => {
+    const el = folderInputRef.current;
+    if (!el || !folderPickerSupported) return;
+    el.setAttribute('webkitdirectory', '');
+    el.setAttribute('directory', '');
+  }, [folderPickerSupported]);
 
   const visibleItems = useMemo(() => {
     let list = items;
@@ -248,8 +267,33 @@ export const FileBrowser: React.FC<FileBrowserProps> = ({
     e.preventDefault();
     dragCounter.current = 0;
     setDragOver(false);
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      onUploadFiles(e.dataTransfer.files);
+
+    const dt = e.dataTransfer;
+    if (!dt) return;
+
+    const hasDir = dataTransferContainsDirectory(dt);
+    const droppedFiles = Array.from(dt.files ?? []);
+
+    if (hasDir && onUploadFolder) {
+      setScanningFolder(true);
+      const scanPromise = scanDataTransfer(dt);
+      void scanPromise
+        .then((batch) => {
+          onUploadFolder(batch);
+        })
+        .catch(() => {
+          if (droppedFiles.length > 0) {
+            onUploadFolder(scanFileList(droppedFiles));
+          }
+        })
+        .finally(() => {
+          setScanningFolder(false);
+        });
+      return;
+    }
+
+    if (droppedFiles.length > 0) {
+      onUploadFiles(droppedFiles);
     }
   };
 
@@ -284,9 +328,19 @@ export const FileBrowser: React.FC<FileBrowserProps> = ({
       {dragOver && canUpload && (
         <div className="drop-overlay">
           <Upload size={42} style={{ color: 'var(--water-primary)' }} />
-          <div style={{ fontSize: '1.1rem', fontWeight: 700 }}>Drop files to upload</div>
+          <div style={{ fontSize: '1.1rem', fontWeight: 700 }}>Drop folder or files to upload</div>
           <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
             Uploading straight to {title}
+          </div>
+        </div>
+      )}
+
+      {scanningFolder && (
+        <div className="drop-overlay" style={{ pointerEvents: 'auto' }}>
+          <Loader2 size={38} className="spin" style={{ color: 'var(--water-primary)' }} />
+          <div style={{ fontSize: '1.05rem', fontWeight: 700 }}>Scanning folder...</div>
+          <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+            Collecting files and subfolders
           </div>
         </div>
       )}
@@ -299,6 +353,19 @@ export const FileBrowser: React.FC<FileBrowserProps> = ({
         onChange={(e) => {
           if (e.target.files && e.target.files.length > 0) {
             onUploadFiles(e.target.files);
+          }
+          e.target.value = '';
+        }}
+      />
+
+      <input
+        ref={folderInputRef}
+        type="file"
+        multiple
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0 && onUploadFolder) {
+            onUploadFolder(scanFileList(e.target.files));
           }
           e.target.value = '';
         }}
@@ -329,17 +396,50 @@ export const FileBrowser: React.FC<FileBrowserProps> = ({
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           {canUpload && (
-            <button
-              type="button"
-              className="neu-btn neu-btn-accent"
-              onClick={() => fileInputRef.current?.click()}
-              style={{ minHeight: 40, padding: '0 14px', fontSize: '0.84rem' }}
-            >
-              <Upload size={16} />
-              <span>Upload</span>
-            </button>
+            <>
+              {onUploadFolder && (
+                folderPickerSupported ? (
+                  <button
+                    type="button"
+                    className="neu-btn"
+                    onClick={() => folderInputRef.current?.click()}
+                    disabled={scanningFolder}
+                    title="Upload an entire folder with subfolders"
+                    style={{ minHeight: 40, padding: '0 13px', fontSize: '0.84rem' }}
+                  >
+                    <FolderUp size={16} />
+                    <span>Upload Folder</span>
+                  </button>
+                ) : (
+                  <span
+                    title="Folder picker is not supported on this browser. Use Upload to select multiple files."
+                    style={{ display: 'inline-flex' }}
+                  >
+                    <button
+                      type="button"
+                      className="neu-btn"
+                      disabled
+                      aria-disabled="true"
+                      style={{ minHeight: 40, padding: '0 13px', fontSize: '0.84rem' }}
+                    >
+                      <FolderUp size={16} />
+                      <span>Upload Folder</span>
+                    </button>
+                  </span>
+                )
+              )}
+              <button
+                type="button"
+                className="neu-btn neu-btn-accent"
+                onClick={() => fileInputRef.current?.click()}
+                style={{ minHeight: 40, padding: '0 14px', fontSize: '0.84rem' }}
+              >
+                <Upload size={16} />
+                <span>Upload</span>
+              </button>
+            </>
           )}
           {mode !== 'favorites' && (
             <button

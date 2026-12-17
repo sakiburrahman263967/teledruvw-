@@ -920,3 +920,89 @@ a:hover {
     bottom: calc(148px + env(safe-area-inset-bottom, 0px));
   }
 }
+
+/* Folder upload UI */
+.neu-select {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background: var(--neu-low);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-pressed);
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 500;
+  outline: none;
+  cursor: pointer;
+}
+
+.neu-select:focus {
+  border-color: var(--water-primary);
+}
+
+.neu-option-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px 13px;
+  border-radius: 16px;
+  border: 1.5px solid transparent;
+  background: var(--neu-base);
+  box-shadow: var(--shadow-raised-sm);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.neu-option-card.active {
+  border-color: var(--water-primary);
+  box-shadow: var(--shadow-pressed);
+  background: rgba(74, 144, 226, 0.1);
+}
+
+[data-theme='dark'] .neu-option-card.active {
+  border-color: var(--water-accent);
+}
+
+.neu-option-card:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.folder-queue-panel {
+  position: fixed;
+  left: 18px;
+  bottom: 18px;
+  z-index: 46;
+  width: min(400px, calc(100vw - 32px));
+  padding: 14px;
+  border-radius: 20px;
+  background: var(--neu-high);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.3);
+  border: var(--border-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.folder-queue-panel.above-audio {
+  bottom: 94px;
+}
+
+@media (max-width: 820px) {
+  .folder-queue-panel {
+    left: 10px;
+    right: 10px;
+    width: auto;
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .folder-queue-panel.above-audio {
+    bottom: calc(148px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
