@@ -15,8 +15,27 @@ data class Contact(
     val updatedAt: Long = System.currentTimeMillis()
 ) {
     val initial: String
-        get() = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+        get() {
+            val words = name.trim()
+                .split(Regex("\\s+"))
+                .map { it.trim { ch -> !ch.isLetterOrDigit() } }
+                .filter { it.isNotEmpty() }
+            return when {
+                words.isEmpty() -> name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+                words.size == 1 -> words[0].take(2).uppercase()
+                else -> "${words[0].first()}${words[1].first()}".uppercase()
+            }
+        }
 }
+
+data class ContactChatMessage(
+    val id: Long,
+    val chatId: Long,
+    val text: String,
+    val dateMillis: Long,
+    val isOutgoing: Boolean,
+    val mediaLabel: String? = null
+)
 
 data class ParsedContact(
     val name: String,

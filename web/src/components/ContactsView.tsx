@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import type { ContactItem, ToastKind } from '../types';
 import { APP_VERSION } from '../constants';
+import { ContactChatModal } from './ContactChatModal';
 import { telegramService } from '../services/telegramService';
 import { formatTelegramError, getInitials } from '../utils/format';
 import {
@@ -142,6 +143,7 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
   const [syncMeta, setSyncMeta] = useState<ContactsSyncMeta | null>(() => loadContactsSyncMeta(userId));
   const [lastAutoAdded, setLastAutoAdded] = useState(0);
   const [hiddenPhoneCount, setHiddenPhoneCount] = useState(0);
+  const [chatContact, setChatContact] = useState<ContactItem | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const contactsRef = useRef<ContactItem[]>(contacts);
@@ -669,6 +671,16 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
           {c.phone}
         </div>
       </div>
+
+      <button
+        type="button"
+        className="neu-btn neu-btn-accent"
+        style={{ width: '100%', minHeight: 48, fontSize: '0.96rem' }}
+        onClick={() => setChatContact(c)}
+      >
+        <MessageSquare size={18} />
+        Chat on Telegram
+      </button>
 
       <div className="quick-action-grid">
         <a
@@ -1250,6 +1262,13 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {chatContact && (
+        <ContactChatModal
+          contact={chatContact}
+          onClose={() => setChatContact(null)}
+          onToast={onToast}
+        />
       )}
     </main>
   );

@@ -4,10 +4,12 @@ import { Api, Logger, TelegramClient, password as tgPassword, sessions, utils } 
 import { LogLevel } from 'telegram/extensions/Logger';
 import type { EntityLike } from 'telegram/define';
 import type {
+  ChatMessageItem,
   CloudFileItem,
   DialogKind,
   DialogSummary,
   FileCategory,
+  ResolvedContactPeer,
   StoredAuth,
   TelegramUserInfo,
 } from '../types';
@@ -422,7 +424,7 @@ class TelegramService {
       baseLogger: new Logger(LogLevel.ERROR),
       deviceModel: 'Teledruvw Web',
       systemVersion: 'Browser',
-      appVersion: '1.0.19',
+      appVersion: '1.0.28',
     });
   }
 
@@ -916,6 +918,143 @@ class TelegramService {
     }
 
     return { contacts, totalReturned, skippedHiddenPhone };
+  }
+
+  async resolveContactUser(
+    phone: string,
+    noteOrUsername?: string,
+  ): Promise<ResolvedContactPeer | null> {
+    const client = this.requireClient();
+    const targetDigits = phone.replace(/\D/g, '');
+    const matchTail = targetDigits.length >= 10 ? targetDigits.slice(-10) : targetDigits;
+
+    const extractPeer = (userObj: Api.User): ResolvedContactPeer => {
+      const idStr = userObj.id.toString();
+      this.entityMap.set(idStr, userObj);
+      const displayName =
+        [userObj.firstName, userObj.lastName]
+          .filter((p): p is string => Boolean(p && p.trim()))
+          .join(' ')
+          .trim() ||
+        userObj.username ||
+        phone;
+      const rawPhone = (userObj.phone ?? '').trim();
+      return {
+        userId: idStr,
+        displayName,
+        username: (userObj.username ?? '').trim(),
+        phone: rawPhone ? (rawPhone.startsWith('+') ? rawPhone : `+${rawPhone}`) : phone,
+      };
+    };
+
+    // 1. Fast match from the user's Telegram contacts list
+    try {
+      const result = await client.invoke(new Api.contacts.GetContacts({ hash: bigInt.zero }));
+      if (result instanceof Api.contacts.Contacts && matchTail.length >= 6) {
+        for (const u of result.users) {
+          if (!(u instanceof Api.User) || u.deleted || u.bot || u.self) continue;
+          const uDigits = (u.phone ?? '').replace(/\D/g, '');
+          const uTail = uDigits.length >= 10 ? uDigits.slice(-10) : uDigits;
+          if (uDigits && (uDigits === targetDigits || (uTail.length >= 10 && uTail === matchTail))) {
+            return extractPeer(u);
+          }
+        }
+      }
+    } catch {
+      // continue to fallback resolution
+    }
+
+    // 2. Try ResolvePhone
+    if (targetDigits.length >= 6) {
+      try {
+        const resolved = await client.invoke(new Api.contacts.ResolvePhone({ phone: targetDigits }));
+        if (resolved instanceof Api.contacts.ResolvedPeer) {
+          const userObj = resolved.users.find(
+            (u): u is Api.User => u instanceof Api.User && !u.deleted,
+          );
+          if (userObj) return extractPeer(userObj);
+        }
+      } catch {
+        // user may hide phone from resolution or not be registered
+      }
+    }
+
+    // 3. Fallback: Resolve @username from note if available
+    const usernameMatch = (noteOrUsername ?? '').match(/@([a-zA-Z0-9_]{4,32})/);
+    if (usernameMatch) {
+      try {
+        const resolved = await client.invoke(
+          new Api.contacts.ResolveUsername({ username: usernameMatch[1] }),
+        );
+        if (resolved instanceof Api.contacts.ResolvedPeer) {
+          const userObj = resolved.users.find(
+            (u): u is Api.User => u instanceof Api.User && !u.deleted,
+          );
+          if (userObj) return extractPeer(userObj);
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    return null;
+  }
+
+  private mapChatMessage(msg: Api.Message, chatId: string): ChatMessageItem | null {
+    const text = (msg.message ?? '').trim();
+    let mediaLabel: string | undefined;
+    if (msg.media instanceof Api.MessageMediaPhoto) {
+      mediaLabel = '📷 Photo';
+    } else if (msg.media instanceof Api.MessageMediaDocument && msg.media.document instanceof Api.Document) {
+      const mime = (msg.media.document.mimeType ?? '').toLowerCase();
+      if (mime.startsWith('video/')) mediaLabel = '🎬 Video';
+      else if (mime.startsWith('audio/')) mediaLabel = '🎵 Audio';
+      else mediaLabel = '📎 File';
+    } else if (msg.media instanceof Api.MessageMediaContact) {
+      mediaLabel = `👤 Contact: ${[msg.media.firstName, msg.media.lastName].filter(Boolean).join(' ')}`;
+    } else if (msg.media instanceof Api.MessageMediaGeo || msg.media instanceof Api.MessageMediaGeoLive) {
+      mediaLabel = '📍 Location';
+    } else if (msg.media) {
+      mediaLabel = '📎 Attachment';
+    }
+    if (!text && !mediaLabel) return null;
+    return {
+      id: msg.id,
+      chatId,
+      text,
+      date: msg.date,
+      out: Boolean(msg.out),
+      mediaLabel,
+    };
+  }
+
+  async getChatMessages(chatId: string, limit = 60): Promise<ChatMessageItem[]> {
+    const client = this.requireClient();
+    const entity = await this.resolveEntity(chatId);
+    const list = await client.getMessages(entity, { limit });
+    const items: ChatMessageItem[] = [];
+    for (const msg of list) {
+      if (!(msg instanceof Api.Message)) continue;
+      const mapped = this.mapChatMessage(msg, chatId);
+      if (mapped) items.push(mapped);
+    }
+    return items.reverse();
+  }
+
+  async sendTextMessage(chatId: string, text: string): Promise<ChatMessageItem> {
+    const client = this.requireClient();
+    const entity = await this.resolveEntity(chatId);
+    const sent = await client.sendMessage(entity, { message: text });
+    const mapped = this.mapChatMessage(sent, chatId);
+    return (
+      mapped ?? {
+        id: sent.id,
+        chatId,
+        text,
+        date: sent.date || Math.floor(Date.now() / 1000),
+        out: true,
+      }
+    );
   }
 
   async searchGlobal(query: string, limit = 60): Promise<CloudFileItem[]> {

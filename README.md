@@ -27,7 +27,7 @@ Get the latest APK from the **[Releases page](https://github.com/sakiburrahman26
 
 > 🌐 **No install?** Use Teledruvw right in your browser: **[teledruvw-web.vercel.app](https://teledruvw-web.vercel.app)**
 
-**Latest release — v1.0.19:** **Contacts** now also automatically syncs your real **Telegram account contacts** (`contacts.GetContacts` on Web / `TdApi.GetContacts` on Android) alongside local storage, your **Saved Messages** `.vcf` backup, and phone contacts on Android (after permission), even if you have never created a `.vcf` backup yet.
+**Latest release — v1.0.28:** adds direct **in-app Telegram Chat** inside **Contacts** on both **Web and Android** — tap **Chat on Telegram** on any contact to view message history and send messages without leaving Teledruvw. Also moves the web update notice out of the top header area and fixes avatar initials for names containing parentheses.
 
 ---
 

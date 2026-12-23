@@ -857,6 +857,84 @@ class TdLibManager @Inject constructor(
         return results
     }
 
+    suspend fun resolveContactChatId(accountId: Long, phone: String, note: String = ""): Long? {
+        val handle = ensureClient(accountId)
+            ?: throw IllegalStateException("Please sign in to Telegram first")
+        val targetDigits = phone.filter { it.isDigit() }
+        val matchTail = if (targetDigits.length >= 10) targetDigits.takeLast(10) else targetDigits
+
+        // 1. Check existing Telegram contacts by phone
+        val contactUserIds = runCatching { bridge.send(handle, bridge.buildGetContacts()).userIds }.getOrNull()
+        if (contactUserIds != null && matchTail.length >= 6) {
+            for (uid in contactUserIds) {
+                if (uid == currentUserId && currentUserId > 0L) continue
+                val userObj = runCatching { bridge.send(handle, bridge.buildGetUser(uid)) }.getOrNull() ?: continue
+                val uDigits = userObj.phoneNumber.orEmpty().filter { it.isDigit() }
+                val uTail = if (uDigits.length >= 10) uDigits.takeLast(10) else uDigits
+                if (uDigits.isNotEmpty() && (uDigits == targetDigits || (uTail.length >= 10 && uTail == matchTail))) {
+                    return runCatching { bridge.send(handle, bridge.buildCreatePrivateChat(uid)).id }.getOrNull()
+                }
+            }
+        }
+
+        // 2. Fallback: SearchUserByPhoneNumber
+        if (targetDigits.length >= 6) {
+            val foundUser = runCatching {
+                bridge.send(handle, bridge.buildSearchUserByPhoneNumber(targetDigits))
+            }.getOrNull()
+            if (foundUser != null && foundUser.id > 0L) {
+                return runCatching { bridge.send(handle, bridge.buildCreatePrivateChat(foundUser.id)).id }.getOrNull()
+            }
+        }
+
+        // 3. Fallback: @username from contact note
+        val username = Regex("@([a-zA-Z0-9_]{4,32})").find(note)?.groupValues?.getOrNull(1)
+        if (!username.isNullOrBlank()) {
+            val publicChat = runCatching { bridge.send(handle, bridge.buildSearchPublicChat(username)) }.getOrNull()
+            if (publicChat != null && publicChat.id != 0L) return publicChat.id
+        }
+
+        return null
+    }
+
+    suspend fun loadContactChatMessages(
+        accountId: Long,
+        chatId: Long,
+        limit: Int = 50
+    ): List<com.example.domain.model.ContactChatMessage> {
+        val handle = ensureClient(accountId)
+            ?: throw IllegalStateException("Please sign in to Telegram first")
+        runCatching { bridge.send(handle, bridge.buildOpenChat(chatId)) }
+        var result = bridge.send(handle, bridge.buildGetChatHistory(chatId, 0L, limit))
+        var rawMessages = result.messages ?: emptyArray()
+        if (rawMessages.isEmpty()) {
+            delay(350L)
+            result = bridge.send(handle, bridge.buildGetChatHistory(chatId, 0L, limit))
+            rawMessages = result.messages ?: emptyArray()
+        }
+        return rawMessages
+            .filterNotNull()
+            .mapNotNull { bridge.parseChatMessage(it) }
+            .sortedWith(compareBy<com.example.domain.model.ContactChatMessage> { it.dateMillis }.thenBy { it.id })
+    }
+
+    suspend fun sendContactTextMessage(
+        accountId: Long,
+        chatId: Long,
+        text: String
+    ): com.example.domain.model.ContactChatMessage {
+        val handle = ensureClient(accountId)
+            ?: throw IllegalStateException("Please sign in to Telegram first")
+        val sent = bridge.send(handle, bridge.buildSendTextMessage(chatId, text))
+        return bridge.parseChatMessage(sent) ?: com.example.domain.model.ContactChatMessage(
+            id = sent.id,
+            chatId = sent.chatId,
+            text = text,
+            dateMillis = System.currentTimeMillis(),
+            isOutgoing = true
+        )
+    }
+
     suspend fun downloadFileToLocalPath(
         accountId: Long,
         fileId: Int,

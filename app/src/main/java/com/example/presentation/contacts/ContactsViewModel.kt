@@ -34,6 +34,17 @@ data class ContactFormState(
     val duplicateMatch: Contact? = null
 )
 
+data class ContactChatState(
+    val contact: Contact,
+    val chatId: Long? = null,
+    val messages: List<com.example.domain.model.ContactChatMessage> = emptyList(),
+    val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
+    val isSending: Boolean = false,
+    val notFoundOnTelegram: Boolean = false,
+    val errorMessage: String? = null
+)
+
 data class ContactsUiState(
     val accountId: Long = 0L,
     val allContacts: List<Contact> = emptyList(),
@@ -41,6 +52,7 @@ data class ContactsUiState(
     val regularContacts: List<Contact> = emptyList(),
     val searchQuery: String = "",
     val selectedContact: Contact? = null,
+    val chatState: ContactChatState? = null,
     val formState: ContactFormState? = null,
     val pendingDeleteContact: Contact? = null,
     val isBusy: Boolean = false,
@@ -282,6 +294,140 @@ class ContactsViewModel @Inject constructor(
 
     fun closeContactDetail() {
         _uiState.update { it.copy(selectedContact = null) }
+    }
+
+    fun openContactChat(contact: Contact) {
+        val accountId = _uiState.value.accountId
+        if (accountId <= 0L) {
+            emitMessage("Please sign in to a Telegram account first.")
+            return
+        }
+        _uiState.update {
+            it.copy(
+                selectedContact = null,
+                chatState = ContactChatState(contact = contact, isLoading = true)
+            )
+        }
+        viewModelScope.launch {
+            contactRepository.resolveContactChatId(accountId, contact.phone, contact.note)
+                .onSuccess { chatId ->
+                    if (chatId == null) {
+                        _uiState.update { st ->
+                            val cur = st.chatState ?: return@update st
+                            if (cur.contact.id != contact.id) return@update st
+                            st.copy(chatState = cur.copy(isLoading = false, notFoundOnTelegram = true))
+                        }
+                        return@onSuccess
+                    }
+                    contactRepository.loadContactChatMessages(accountId, chatId)
+                        .onSuccess { msgs ->
+                            _uiState.update { st ->
+                                val cur = st.chatState ?: return@update st
+                                if (cur.contact.id != contact.id) return@update st
+                                st.copy(
+                                    chatState = cur.copy(
+                                        chatId = chatId,
+                                        messages = msgs,
+                                        isLoading = false,
+                                        errorMessage = null
+                                    )
+                                )
+                            }
+                        }
+                        .onFailure { err ->
+                            _uiState.update { st ->
+                                val cur = st.chatState ?: return@update st
+                                if (cur.contact.id != contact.id) return@update st
+                                st.copy(
+                                    chatState = cur.copy(
+                                        chatId = chatId,
+                                        isLoading = false,
+                                        errorMessage = err.message ?: "Could not load chat history"
+                                    )
+                                )
+                            }
+                        }
+                }
+                .onFailure { err ->
+                    _uiState.update { st ->
+                        val cur = st.chatState ?: return@update st
+                        if (cur.contact.id != contact.id) return@update st
+                        st.copy(
+                            chatState = cur.copy(
+                                isLoading = false,
+                                errorMessage = err.message ?: "Could not open Telegram chat"
+                            )
+                        )
+                    }
+                }
+        }
+    }
+
+    fun closeContactChat() {
+        _uiState.update { it.copy(chatState = null) }
+    }
+
+    fun refreshContactChat() {
+        val current = _uiState.value.chatState ?: return
+        val accountId = _uiState.value.accountId
+        val chatId = current.chatId
+        if (chatId == null) {
+            openContactChat(current.contact)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { st ->
+                val cur = st.chatState ?: return@update st
+                st.copy(chatState = cur.copy(isRefreshing = true))
+            }
+            contactRepository.loadContactChatMessages(accountId, chatId)
+                .onSuccess { msgs ->
+                    _uiState.update { st ->
+                        val cur = st.chatState ?: return@update st
+                        if (cur.chatId != chatId) return@update st
+                        st.copy(chatState = cur.copy(messages = msgs, isRefreshing = false, errorMessage = null))
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { st ->
+                        val cur = st.chatState ?: return@update st
+                        if (cur.chatId != chatId) return@update st
+                        st.copy(chatState = cur.copy(isRefreshing = false, errorMessage = err.message))
+                    }
+                }
+        }
+    }
+
+    fun sendContactChatMessage(text: String, onSent: () -> Unit) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val current = _uiState.value.chatState ?: return
+        val chatId = current.chatId ?: return
+        val accountId = _uiState.value.accountId
+        if (current.isSending) return
+        viewModelScope.launch {
+            _uiState.update { st ->
+                val cur = st.chatState ?: return@update st
+                st.copy(chatState = cur.copy(isSending = true))
+            }
+            contactRepository.sendContactTextMessage(accountId, chatId, trimmed)
+                .onSuccess { sent ->
+                    onSent()
+                    _uiState.update { st ->
+                        val cur = st.chatState ?: return@update st
+                        if (cur.chatId != chatId) return@update st
+                        val updated = if (cur.messages.any { it.id == sent.id }) cur.messages else cur.messages + sent
+                        st.copy(chatState = cur.copy(messages = updated, isSending = false))
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { st ->
+                        val cur = st.chatState ?: return@update st
+                        st.copy(chatState = cur.copy(isSending = false))
+                    }
+                    emitMessage("Failed to send: ${err.message ?: "Telegram error"}")
+                }
+        }
     }
 
     fun openAddForm() {

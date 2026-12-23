@@ -75,6 +75,7 @@ fun ContactDetailDialog(
     contact: Contact,
     onDismiss: () -> Unit,
     onToggleFavorite: (Contact) -> Unit,
+    onOpenChat: (Contact) -> Unit,
     onEdit: (Contact) -> Unit,
     onDelete: (Contact) -> Unit,
     onActionError: (String) -> Unit
@@ -155,7 +156,26 @@ fun ContactDetailDialog(
                     color = neu.waterPrimary
                 )
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
+
+                NeumorphicButton(
+                    onClick = { onOpenChat(contact) },
+                    accent = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("contact_action_chat")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Chat,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Chat on Telegram", color = Color.White)
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // Call, SMS, WhatsApp, Telegram quick action grid
                 Row(

@@ -200,3 +200,18 @@ export interface ContactItem {
   updatedAt: number;
 }
 
+export interface ResolvedContactPeer {
+  userId: string;
+  displayName: string;
+  username: string;
+  phone: string;
+}
+
+export interface ChatMessageItem {
+  id: number;
+  chatId: string;
+  text: string;
+  date: number; // unix seconds
+  out: boolean;
+  mediaLabel?: string;
+}

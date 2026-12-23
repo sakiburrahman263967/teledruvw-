@@ -264,6 +264,28 @@ class ContactRepositoryImpl @Inject constructor(
             }
         }
 
+    override suspend fun resolveContactChatId(accountId: Long, phone: String, note: String): Result<Long?> =
+        withContext(Dispatchers.IO) {
+            runCatching { tdLibManager.resolveContactChatId(accountId, phone, note) }
+        }
+
+    override suspend fun loadContactChatMessages(
+        accountId: Long,
+        chatId: Long
+    ): Result<List<com.example.domain.model.ContactChatMessage>> =
+        withContext(Dispatchers.IO) {
+            runCatching { tdLibManager.loadContactChatMessages(accountId, chatId) }
+        }
+
+    override suspend fun sendContactTextMessage(
+        accountId: Long,
+        chatId: Long,
+        text: String
+    ): Result<com.example.domain.model.ContactChatMessage> =
+        withContext(Dispatchers.IO) {
+            runCatching { tdLibManager.sendContactTextMessage(accountId, chatId, text) }
+        }
+
     private suspend fun importParsedList(
         accountId: Long,
         parsed: List<ParsedContact>

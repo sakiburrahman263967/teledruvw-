@@ -129,6 +129,22 @@ class TdLibClientBridge @Inject constructor() {
 
     fun buildGetUser(userId: Long): TdApi.GetUser = TdApi.GetUser(userId)
 
+    fun buildSearchUserByPhoneNumber(phoneNumber: String): TdApi.SearchUserByPhoneNumber =
+        TdApi.SearchUserByPhoneNumber(phoneNumber, true)
+
+    fun buildSearchPublicChat(username: String): TdApi.SearchPublicChat =
+        TdApi.SearchPublicChat(username)
+
+    fun buildSendTextMessage(chatId: Long, text: String): TdApi.SendMessage =
+        TdApi.SendMessage(
+            chatId,
+            null,
+            null,
+            null,
+            null,
+            TdApi.InputMessageText(TdApi.FormattedText(text, emptyArray()), null, false)
+        )
+
     fun buildLoadChats(limit: Int = 100): TdApi.LoadChats =
         TdApi.LoadChats(TdApi.ChatListMain(), limit)
 
@@ -287,6 +303,51 @@ class TdLibClientBridge @Inject constructor() {
             chatId = msg.chatId,
             dateMillis = msg.date * 1000L,
             file = extracted
+        )
+    }
+
+    fun parseChatMessage(msg: TdApi.Message): com.example.domain.model.ContactChatMessage? {
+        var text = ""
+        var mediaLabel: String? = null
+        when (val content = msg.content) {
+            is TdApi.MessageText -> text = content.text?.text.orEmpty().trim()
+            is TdApi.MessagePhoto -> {
+                mediaLabel = "📷 Photo"
+                text = content.caption?.text.orEmpty().trim()
+            }
+            is TdApi.MessageVideo -> {
+                mediaLabel = "🎬 Video"
+                text = content.caption?.text.orEmpty().trim()
+            }
+            is TdApi.MessageAudio -> {
+                mediaLabel = "🎵 Audio"
+                text = content.caption?.text.orEmpty().trim()
+            }
+            is TdApi.MessageVoiceNote -> {
+                mediaLabel = "🎤 Voice note"
+                text = content.caption?.text.orEmpty().trim()
+            }
+            is TdApi.MessageDocument -> {
+                mediaLabel = "📎 ${content.document?.fileName?.ifBlank { "File" } ?: "File"}"
+                text = content.caption?.text.orEmpty().trim()
+            }
+            is TdApi.MessageContact -> {
+                val name = listOf(content.contact?.firstName, content.contact?.lastName)
+                    .filterNotNull().joinToString(" ").trim()
+                mediaLabel = "👤 Contact${if (name.isNotBlank()) ": $name" else ""}"
+            }
+            is TdApi.MessageLocation -> mediaLabel = "📍 Location"
+            is TdApi.MessageSticker -> mediaLabel = content.sticker?.emoji?.let { "$it Sticker" } ?: "Sticker"
+            else -> if (content != null) mediaLabel = "📎 Message"
+        }
+        if (text.isEmpty() && mediaLabel == null) return null
+        return com.example.domain.model.ContactChatMessage(
+            id = msg.id,
+            chatId = msg.chatId,
+            text = text,
+            dateMillis = msg.date * 1000L,
+            isOutgoing = msg.isOutgoing,
+            mediaLabel = mediaLabel
         )
     }
 

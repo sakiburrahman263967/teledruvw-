@@ -50,7 +50,7 @@ jobs:
       - name: Resolve release version
         id: version
         run: |
-          BASE_MIN=19
+          BASE_MIN=28
           RUN_NUM=${{ github.run_number }}
           if [ "$RUN_NUM" -lt "$BASE_MIN" ]; then
             VER_CODE="$BASE_MIN"

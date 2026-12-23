@@ -300,6 +300,7 @@ fun NeumorphicTextField(
     leadingIcon: ImageVector? = null,
     trailingContent: (@Composable () -> Unit)? = null,
     singleLine: Boolean = true,
+    enabled: Boolean = true,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None
@@ -334,6 +335,7 @@ fun NeumorphicTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = singleLine,
+                enabled = enabled,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onSurface
                 ),

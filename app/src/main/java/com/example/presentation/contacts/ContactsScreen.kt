@@ -459,8 +459,19 @@ fun ContactsScreen(
             contact = selected,
             onDismiss = viewModel::closeContactDetail,
             onToggleFavorite = viewModel::toggleFavorite,
+            onOpenChat = viewModel::openContactChat,
             onEdit = viewModel::openEditForm,
             onDelete = viewModel::requestDelete,
+            onActionError = viewModel::showMessage
+        )
+    }
+
+    state.chatState?.let { chatState ->
+        ContactChatDialog(
+            chatState = chatState,
+            onDismiss = viewModel::closeContactChat,
+            onRefresh = viewModel::refreshContactChat,
+            onSendMessage = viewModel::sendContactChatMessage,
             onActionError = viewModel::showMessage
         )
     }
