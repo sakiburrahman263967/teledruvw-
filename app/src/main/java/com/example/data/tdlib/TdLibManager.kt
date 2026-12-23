@@ -935,6 +935,30 @@ class TdLibManager @Inject constructor(
         )
     }
 
+    suspend fun sendContactVoiceMessage(
+        accountId: Long,
+        chatId: Long,
+        localPath: String,
+        durationSec: Int
+    ): com.example.domain.model.ContactChatMessage {
+        val handle = ensureClient(accountId)
+            ?: throw IllegalStateException("Please sign in to Telegram first")
+        val sent = bridge.send(handle, bridge.buildSendVoiceNoteMessage(chatId, localPath, durationSec))
+        val sizeBytes = runCatching { File(localPath).length() }.getOrDefault(0L)
+        return bridge.parseChatMessage(sent) ?: com.example.domain.model.ContactChatMessage(
+            id = sent.id,
+            chatId = sent.chatId,
+            text = "",
+            dateMillis = System.currentTimeMillis(),
+            isOutgoing = true,
+            mediaLabel = "Voice message",
+            mediaKind = "voice",
+            mediaName = "Voice message",
+            mediaSize = sizeBytes,
+            durationSec = durationSec.coerceAtLeast(1)
+        )
+    }
+
     suspend fun downloadFileToLocalPath(
         accountId: Long,
         fileId: Int,

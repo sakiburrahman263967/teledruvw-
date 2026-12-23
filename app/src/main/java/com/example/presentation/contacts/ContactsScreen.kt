@@ -472,6 +472,7 @@ fun ContactsScreen(
             onDismiss = viewModel::closeContactChat,
             onRefresh = viewModel::refreshContactChat,
             onSendMessage = viewModel::sendContactChatMessage,
+            onSendVoice = viewModel::sendContactVoiceMessage,
             onActionError = viewModel::showMessage
         )
     }

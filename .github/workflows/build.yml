@@ -50,7 +50,7 @@ jobs:
       - name: Resolve release version
         id: version
         run: |
-          BASE_MIN=28
+          BASE_MIN=29
           RUN_NUM=${{ github.run_number }}
           if [ "$RUN_NUM" -lt "$BASE_MIN" ]; then
             VER_CODE="$BASE_MIN"
@@ -87,8 +87,8 @@ jobs:
             if [ -n "$CHANGES" ]; then
               echo "$CHANGES"
             else
-              echo "- Automatic sync of Telegram account contacts (contacts.GetContacts / TDLib GetContacts) alongside local storage and Saved Messages backup"
-              echo "- Loading spinner, error message with Retry, and Synced from Telegram indicator"
+              echo "- Polished in-app Telegram Contact Chat with solid Neumorphic modal, date separator pills, icon attachment cards, and sent checkmarks"
+              echo "- Added voice message recording and sending directly inside Contact Chat on both Web and Android"
             fi
             echo ""
             echo "---"

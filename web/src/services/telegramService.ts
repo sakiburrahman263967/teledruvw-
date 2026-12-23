@@ -424,7 +424,7 @@ class TelegramService {
       baseLogger: new Logger(LogLevel.ERROR),
       deviceModel: 'Teledruvw Web',
       systemVersion: 'Browser',
-      appVersion: '1.0.28',
+      appVersion: '1.0.29',
     });
   }
 
@@ -1003,20 +1003,68 @@ class TelegramService {
   private mapChatMessage(msg: Api.Message, chatId: string): ChatMessageItem | null {
     const text = (msg.message ?? '').trim();
     let mediaLabel: string | undefined;
+    let mediaKind: ChatMessageItem['mediaKind'];
+    let mediaName: string | undefined;
+    let mediaSize: number | undefined;
+    let durationSec: number | undefined;
+
     if (msg.media instanceof Api.MessageMediaPhoto) {
-      mediaLabel = '📷 Photo';
+      mediaKind = 'photo';
+      mediaLabel = 'Photo';
+      if (msg.media.photo instanceof Api.Photo) {
+        mediaSize = getPhotoBytesSize(msg.media.photo);
+      }
     } else if (msg.media instanceof Api.MessageMediaDocument && msg.media.document instanceof Api.Document) {
-      const mime = (msg.media.document.mimeType ?? '').toLowerCase();
-      if (mime.startsWith('video/')) mediaLabel = '🎬 Video';
-      else if (mime.startsWith('audio/')) mediaLabel = '🎵 Audio';
-      else mediaLabel = '📎 File';
+      const doc = msg.media.document;
+      const mime = (doc.mimeType ?? '').toLowerCase();
+      mediaSize = toNumber(doc.size);
+
+      let isVoice = false;
+      let isSticker = false;
+      for (const attr of doc.attributes) {
+        if (attr instanceof Api.DocumentAttributeFilename && attr.fileName) {
+          mediaName = attr.fileName;
+        } else if (attr instanceof Api.DocumentAttributeAudio) {
+          durationSec = toNumber(attr.duration);
+          isVoice = Boolean(attr.voice);
+          if (!mediaName && attr.title) {
+            mediaName = attr.performer ? `${attr.performer} - ${attr.title}` : attr.title;
+          }
+        } else if (attr instanceof Api.DocumentAttributeVideo) {
+          durationSec = toNumber(attr.duration);
+        } else if (attr instanceof Api.DocumentAttributeSticker) {
+          isSticker = true;
+          mediaLabel = attr.alt ? `${attr.alt} Sticker` : 'Sticker';
+        }
+      }
+
+      if (isSticker) {
+        mediaKind = 'sticker';
+      } else if (isVoice) {
+        mediaKind = 'voice';
+        mediaLabel = 'Voice message';
+      } else if (mime.startsWith('video/')) {
+        mediaKind = 'video';
+        mediaLabel = mediaName || 'Video';
+      } else if (mime.startsWith('audio/')) {
+        mediaKind = 'audio';
+        mediaLabel = mediaName || 'Audio';
+      } else {
+        mediaKind = 'file';
+        mediaLabel = mediaName || 'Document';
+      }
     } else if (msg.media instanceof Api.MessageMediaContact) {
-      mediaLabel = `👤 Contact: ${[msg.media.firstName, msg.media.lastName].filter(Boolean).join(' ')}`;
+      mediaKind = 'contact';
+      mediaName = [msg.media.firstName, msg.media.lastName].filter(Boolean).join(' ').trim() || msg.media.phoneNumber;
+      mediaLabel = mediaName;
     } else if (msg.media instanceof Api.MessageMediaGeo || msg.media instanceof Api.MessageMediaGeoLive) {
-      mediaLabel = '📍 Location';
+      mediaKind = 'location';
+      mediaLabel = 'Location';
     } else if (msg.media) {
-      mediaLabel = '📎 Attachment';
+      mediaKind = 'file';
+      mediaLabel = 'Attachment';
     }
+
     if (!text && !mediaLabel) return null;
     return {
       id: msg.id,
@@ -1025,6 +1073,10 @@ class TelegramService {
       date: msg.date,
       out: Boolean(msg.out),
       mediaLabel,
+      mediaKind,
+      mediaName,
+      mediaSize,
+      durationSec,
     };
   }
 
@@ -1055,6 +1107,89 @@ class TelegramService {
         out: true,
       }
     );
+  }
+
+  async sendVoiceMessage(
+    chatId: string,
+    audioBlob: Blob,
+    durationSec: number,
+  ): Promise<ChatMessageItem> {
+    const client = this.requireClient();
+    const entity = await this.resolveEntity(chatId);
+
+    const mimeType = audioBlob.type || 'audio/ogg';
+    const ext = mimeType.includes('ogg')
+      ? 'ogg'
+      : mimeType.includes('mp4') || mimeType.includes('m4a')
+        ? 'm4a'
+        : 'webm';
+    const fileName = `voice_${Date.now()}.${ext}`;
+    const total = audioBlob.size;
+    if (total <= 0) {
+      throw new Error('Recorded voice message is empty.');
+    }
+
+    const arrayBuf = await audioBlob.arrayBuffer();
+    const bytes = new Uint8Array(arrayBuf);
+    const partSize = Math.min(512 * 1024, Math.max(64 * 1024, utils.getAppropriatedPartSize(bigInt(total)) * 1024));
+    const partCount = Math.ceil(total / partSize);
+    const fileId = randomBigInt64();
+
+    for (let partIndex = 0; partIndex < partCount; partIndex += 1) {
+      const start = partIndex * partSize;
+      const end = Math.min(start + partSize, total);
+      const chunk = bytes.subarray(start, end);
+      await client.invoke(
+        new Api.upload.SaveFilePart({
+          fileId,
+          filePart: partIndex,
+          bytes: Buffer.from(chunk),
+        }),
+      );
+    }
+
+    const inputFile = new Api.InputFile({
+      id: fileId,
+      parts: partCount,
+      name: fileName,
+      md5Checksum: '',
+    });
+
+    const safeDuration = Math.max(1, Math.round(durationSec));
+    const media = new Api.InputMediaUploadedDocument({
+      file: inputFile,
+      mimeType: ext === 'ogg' ? 'audio/ogg' : mimeType,
+      attributes: [
+        new Api.DocumentAttributeAudio({
+          duration: safeDuration,
+          voice: true,
+        }),
+        new Api.DocumentAttributeFilename({ fileName }),
+      ],
+    });
+
+    const sent = await client.sendFile(entity, {
+      file: media,
+      voiceNote: true,
+    });
+
+    if (sent instanceof Api.Message) {
+      const mapped = this.mapChatMessage(sent, chatId);
+      if (mapped) return mapped;
+    }
+
+    return {
+      id: sent.id,
+      chatId,
+      text: '',
+      date: Math.floor(Date.now() / 1000),
+      out: true,
+      mediaKind: 'voice',
+      mediaLabel: 'Voice message',
+      mediaName: fileName,
+      mediaSize: total,
+      durationSec: safeDuration,
+    };
   }
 
   async searchGlobal(query: string, limit = 60): Promise<CloudFileItem[]> {

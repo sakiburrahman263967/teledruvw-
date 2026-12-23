@@ -27,4 +27,5 @@ interface ContactRepository {
     suspend fun resolveContactChatId(accountId: Long, phone: String, note: String): Result<Long?>
     suspend fun loadContactChatMessages(accountId: Long, chatId: Long): Result<List<com.example.domain.model.ContactChatMessage>>
     suspend fun sendContactTextMessage(accountId: Long, chatId: Long, text: String): Result<com.example.domain.model.ContactChatMessage>
+    suspend fun sendContactVoiceMessage(accountId: Long, chatId: Long, localPath: String, durationSec: Int): Result<com.example.domain.model.ContactChatMessage>
 }

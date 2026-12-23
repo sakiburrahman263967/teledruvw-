@@ -34,7 +34,11 @@ data class ContactChatMessage(
     val text: String,
     val dateMillis: Long,
     val isOutgoing: Boolean,
-    val mediaLabel: String? = null
+    val mediaLabel: String? = null,
+    val mediaKind: String? = null,
+    val mediaName: String? = null,
+    val mediaSize: Long = 0L,
+    val durationSec: Int = 0
 )
 
 data class ParsedContact(

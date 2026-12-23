@@ -286,6 +286,16 @@ class ContactRepositoryImpl @Inject constructor(
             runCatching { tdLibManager.sendContactTextMessage(accountId, chatId, text) }
         }
 
+    override suspend fun sendContactVoiceMessage(
+        accountId: Long,
+        chatId: Long,
+        localPath: String,
+        durationSec: Int
+    ): Result<com.example.domain.model.ContactChatMessage> =
+        withContext(Dispatchers.IO) {
+            runCatching { tdLibManager.sendContactVoiceMessage(accountId, chatId, localPath, durationSec) }
+        }
+
     private suspend fun importParsedList(
         accountId: Long,
         parsed: List<ParsedContact>

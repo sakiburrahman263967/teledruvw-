@@ -27,7 +27,7 @@ Get the latest APK from the **[Releases page](https://github.com/sakiburrahman26
 
 > 🌐 **No install?** Use Teledruvw right in your browser: **[teledruvw-web.vercel.app](https://teledruvw-web.vercel.app)**
 
-**Latest release — v1.0.28:** adds direct **in-app Telegram Chat** inside **Contacts** on both **Web and Android** — tap **Chat on Telegram** on any contact to view message history and send messages without leaving Teledruvw. Also moves the web update notice out of the top header area and fixes avatar initials for names containing parentheses.
+**Latest release — v1.0.29:** polishes the in-app **Telegram Contact Chat** on both **Web and Android** with a solid Neumorphic modal, recessed water-tinted message canvas, date separator pills, clean icon-based attachment cards (with real filenames, sizes, and durations), and sent checkmarks — plus real **voice message recording & sending** directly inside the chat.
 
 ---
 

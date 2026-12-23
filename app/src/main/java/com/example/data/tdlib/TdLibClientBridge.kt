@@ -145,6 +145,22 @@ class TdLibClientBridge @Inject constructor() {
             TdApi.InputMessageText(TdApi.FormattedText(text, emptyArray()), null, false)
         )
 
+    fun buildSendVoiceNoteMessage(chatId: Long, localPath: String, durationSec: Int): TdApi.SendMessage =
+        TdApi.SendMessage(
+            chatId,
+            null,
+            null,
+            null,
+            null,
+            TdApi.InputMessageVoiceNote(
+                TdApi.InputFileLocal(localPath),
+                durationSec.coerceAtLeast(1),
+                byteArrayOf(),
+                TdApi.FormattedText("", emptyArray()),
+                null
+            )
+        )
+
     fun buildLoadChats(limit: Int = 100): TdApi.LoadChats =
         TdApi.LoadChats(TdApi.ChatListMain(), limit)
 
@@ -309,36 +325,78 @@ class TdLibClientBridge @Inject constructor() {
     fun parseChatMessage(msg: TdApi.Message): com.example.domain.model.ContactChatMessage? {
         var text = ""
         var mediaLabel: String? = null
+        var mediaKind: String? = null
+        var mediaName: String? = null
+        var mediaSize = 0L
+        var durationSec = 0
         when (val content = msg.content) {
             is TdApi.MessageText -> text = content.text?.text.orEmpty().trim()
             is TdApi.MessagePhoto -> {
-                mediaLabel = "📷 Photo"
+                mediaKind = "photo"
+                mediaName = "Photo"
+                mediaLabel = "Photo"
+                mediaSize = content.photo?.sizes?.lastOrNull()?.photo?.size ?: 0L
                 text = content.caption?.text.orEmpty().trim()
             }
             is TdApi.MessageVideo -> {
-                mediaLabel = "🎬 Video"
+                mediaKind = "video"
+                mediaName = content.video?.fileName?.ifBlank { "Video" } ?: "Video"
+                mediaLabel = mediaName
+                mediaSize = content.video?.video?.size ?: 0L
+                durationSec = content.video?.duration ?: 0
                 text = content.caption?.text.orEmpty().trim()
             }
             is TdApi.MessageAudio -> {
-                mediaLabel = "🎵 Audio"
+                mediaKind = "audio"
+                val title = content.audio?.title?.takeIf { it.isNotBlank() }
+                val performer = content.audio?.performer?.takeIf { it.isNotBlank() }
+                mediaName = when {
+                    title != null && performer != null -> "$performer — $title"
+                    title != null -> title
+                    else -> content.audio?.fileName?.ifBlank { "Audio" } ?: "Audio"
+                }
+                mediaLabel = mediaName
+                mediaSize = content.audio?.audio?.size ?: 0L
+                durationSec = content.audio?.duration ?: 0
                 text = content.caption?.text.orEmpty().trim()
             }
             is TdApi.MessageVoiceNote -> {
-                mediaLabel = "🎤 Voice note"
+                mediaKind = "voice"
+                mediaName = "Voice message"
+                mediaLabel = "Voice message"
+                mediaSize = content.voiceNote?.voice?.size ?: 0L
+                durationSec = content.voiceNote?.duration ?: 0
                 text = content.caption?.text.orEmpty().trim()
             }
             is TdApi.MessageDocument -> {
-                mediaLabel = "📎 ${content.document?.fileName?.ifBlank { "File" } ?: "File"}"
+                mediaKind = "document"
+                mediaName = content.document?.fileName?.ifBlank { "File" } ?: "File"
+                mediaLabel = mediaName
+                mediaSize = content.document?.document?.size ?: 0L
                 text = content.caption?.text.orEmpty().trim()
             }
             is TdApi.MessageContact -> {
                 val name = listOf(content.contact?.firstName, content.contact?.lastName)
                     .filterNotNull().joinToString(" ").trim()
-                mediaLabel = "👤 Contact${if (name.isNotBlank()) ": $name" else ""}"
+                mediaKind = "contact"
+                mediaName = if (name.isNotBlank()) name else "Shared contact"
+                mediaLabel = mediaName
             }
-            is TdApi.MessageLocation -> mediaLabel = "📍 Location"
-            is TdApi.MessageSticker -> mediaLabel = content.sticker?.emoji?.let { "$it Sticker" } ?: "Sticker"
-            else -> if (content != null) mediaLabel = "📎 Message"
+            is TdApi.MessageLocation -> {
+                mediaKind = "location"
+                mediaName = "Location"
+                mediaLabel = "Location"
+            }
+            is TdApi.MessageSticker -> {
+                mediaKind = "sticker"
+                mediaName = content.sticker?.emoji?.let { "$it Sticker" } ?: "Sticker"
+                mediaLabel = mediaName
+            }
+            else -> if (content != null) {
+                mediaKind = "document"
+                mediaName = "Attachment"
+                mediaLabel = "Attachment"
+            }
         }
         if (text.isEmpty() && mediaLabel == null) return null
         return com.example.domain.model.ContactChatMessage(
@@ -347,7 +405,11 @@ class TdLibClientBridge @Inject constructor() {
             text = text,
             dateMillis = msg.date * 1000L,
             isOutgoing = msg.isOutgoing,
-            mediaLabel = mediaLabel
+            mediaLabel = mediaLabel,
+            mediaKind = mediaKind,
+            mediaName = mediaName,
+            mediaSize = mediaSize,
+            durationSec = durationSec
         )
     }
 

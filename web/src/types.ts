@@ -207,6 +207,8 @@ export interface ResolvedContactPeer {
   phone: string;
 }
 
+export type ChatMediaKind = 'photo' | 'video' | 'audio' | 'voice' | 'file' | 'contact' | 'location' | 'sticker';
+
 export interface ChatMessageItem {
   id: number;
   chatId: string;
@@ -214,4 +216,8 @@ export interface ChatMessageItem {
   date: number; // unix seconds
   out: boolean;
   mediaLabel?: string;
+  mediaKind?: ChatMediaKind;
+  mediaName?: string;
+  mediaSize?: number;
+  durationSec?: number;
 }

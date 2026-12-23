@@ -430,6 +430,53 @@ class ContactsViewModel @Inject constructor(
         }
     }
 
+    fun sendContactVoiceMessage(localPath: String, durationSec: Int, onDone: () -> Unit) {
+        val current = _uiState.value.chatState ?: run {
+            runCatching { java.io.File(localPath).delete() }
+            onDone()
+            return
+        }
+        val chatId = current.chatId ?: run {
+            runCatching { java.io.File(localPath).delete() }
+            onDone()
+            return
+        }
+        val accountId = _uiState.value.accountId
+        if (current.isSending) {
+            runCatching { java.io.File(localPath).delete() }
+            onDone()
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { st ->
+                val cur = st.chatState ?: return@update st
+                st.copy(chatState = cur.copy(isSending = true))
+            }
+            try {
+                contactRepository.sendContactVoiceMessage(accountId, chatId, localPath, durationSec)
+                    .onSuccess { sent ->
+                        _uiState.update { st ->
+                            val cur = st.chatState ?: return@update st
+                            if (cur.chatId != chatId) return@update st
+                            val updated = if (cur.messages.any { it.id == sent.id }) cur.messages else cur.messages + sent
+                            st.copy(chatState = cur.copy(messages = updated, isSending = false))
+                        }
+                        emitMessage("Voice message sent")
+                    }
+                    .onFailure { err ->
+                        _uiState.update { st ->
+                            val cur = st.chatState ?: return@update st
+                            st.copy(chatState = cur.copy(isSending = false))
+                        }
+                        emitMessage("Failed to send voice: ${err.message ?: "Telegram error"}")
+                    }
+            } finally {
+                runCatching { java.io.File(localPath).delete() }
+                onDone()
+            }
+        }
+    }
+
     fun openAddForm() {
         _uiState.update { it.copy(formState = ContactFormState()) }
     }
