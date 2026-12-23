@@ -1,10 +1,11 @@
-import type { FavoriteFileRecord, StoredAuth, ThemeMode } from '../types';
+import type { ContactItem, FavoriteFileRecord, StoredAuth, ThemeMode } from '../types';
 
 const KEY_AUTH = 'teledruvw_auth_v1';
 const KEY_THEME = 'teledruvw_theme';
 const KEY_REDUCE_MOTION = 'teledruvw_reduce_motion';
 const KEY_MY_FOLDERS_PREFIX = 'teledruvw_my_folders_v1_';
 const KEY_FAVORITES_PREFIX = 'teledruvw_favorites_v1_';
+const KEY_CONTACTS_PREFIX = 'teledruvw_contacts_v1_';
 
 export function loadStoredAuth(): StoredAuth | null {
   try {
@@ -124,6 +125,35 @@ export function loadFavorites(userId: string): FavoriteFileRecord[] {
 export function saveFavorites(userId: string, items: FavoriteFileRecord[]): void {
   try {
     localStorage.setItem(`${KEY_FAVORITES_PREFIX}${userId}`, JSON.stringify(items));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadContacts(userId: string): ContactItem[] {
+  try {
+    const raw = localStorage.getItem(`${KEY_CONTACTS_PREFIX}${userId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter(
+        (item): item is ContactItem =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as ContactItem).id === 'string' &&
+          typeof (item as ContactItem).name === 'string' &&
+          typeof (item as ContactItem).phone === 'string',
+      );
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveContacts(userId: string, items: ContactItem[]): void {
+  try {
+    localStorage.setItem(`${KEY_CONTACTS_PREFIX}${userId}`, JSON.stringify(items));
   } catch {
     // ignore
   }

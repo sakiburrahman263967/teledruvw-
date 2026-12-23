@@ -47,11 +47,26 @@ jobs:
             fi
           fi
 
+      - name: Resolve release version
+        id: version
+        run: |
+          BASE_MIN=17
+          RUN_NUM=${{ github.run_number }}
+          if [ "$RUN_NUM" -lt "$BASE_MIN" ]; then
+            VER_CODE="$BASE_MIN"
+          else
+            VER_CODE="$RUN_NUM"
+          fi
+          VER_NAME="1.0.${VER_CODE}"
+          echo "code=${VER_CODE}" >> "$GITHUB_OUTPUT"
+          echo "name=${VER_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VER_NAME}" >> "$GITHUB_OUTPUT"
+
       - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon -PappVersionCode=${{ github.run_number }} -PappVersionName=1.0.${{ github.run_number }}
+        run: gradle :app:assembleDebug --no-daemon -PappVersionCode=${{ steps.version.outputs.code }} -PappVersionName=${{ steps.version.outputs.name }}
 
       - name: Build Release APK (R8)
-        run: gradle :app:assembleRelease --no-daemon -PappVersionCode=${{ github.run_number }} -PappVersionName=1.0.${{ github.run_number }} -Pandroid.injected.signing.store.file=$PWD/debug.keystore -Pandroid.injected.signing.store.password=android -Pandroid.injected.signing.key.alias=androiddebugkey -Pandroid.injected.signing.key.password=android
+        run: gradle :app:assembleRelease --no-daemon -PappVersionCode=${{ steps.version.outputs.code }} -PappVersionName=${{ steps.version.outputs.name }} -Pandroid.injected.signing.store.file=$PWD/debug.keystore -Pandroid.injected.signing.store.password=android -Pandroid.injected.signing.key.alias=androiddebugkey -Pandroid.injected.signing.key.password=android
 
       - name: Run Unit Tests
         continue-on-error: true
@@ -62,7 +77,7 @@ jobs:
         run: |
           PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
           {
-            echo "## What's New"
+            echo "## What's New (${{ steps.version.outputs.tag }})"
             echo ""
             if [ -n "$PREV_TAG" ]; then
               CHANGES=$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s")
@@ -72,11 +87,13 @@ jobs:
             if [ -n "$CHANGES" ]; then
               echo "$CHANGES"
             else
-              echo "- Stability improvements and bug fixes"
+              echo "- Contacts feature (favorites, search, vCard import/export, Telegram Saved Messages backup/restore, Call/SMS/WhatsApp/Telegram actions)"
+              echo "- In-app update checks on Android and Web"
             fi
             echo ""
             echo "---"
             echo "Install **app-release.apk** (smaller, R8-minified, recommended). **app-debug.apk** is provided for testing."
+            echo "Web app auto-deploys via Vercel from \`web/\`: https://teledruvw-web.vercel.app"
           } > release_notes.md
 
       - name: Create GitHub Release
@@ -85,8 +102,8 @@ jobs:
         env:
           GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
         with:
-          tag_name: "v1.0.${{ github.run_number }}"
-          name: "Teledruvw v1.0.${{ github.run_number }}"
+          tag_name: "${{ steps.version.outputs.tag }}"
+          name: "Teledruvw ${{ steps.version.outputs.tag }}"
           body_path: release_notes.md
           files: |
             app/build/outputs/apk/debug/app-debug.apk

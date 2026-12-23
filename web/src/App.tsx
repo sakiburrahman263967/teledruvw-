@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Droplets, Loader2 } from 'lucide-react';
 import { AudioPlayerBar } from './components/AudioPlayerBar';
+import { ContactsView } from './components/ContactsView';
 import { CreateFolderModal } from './components/CreateFolderModal';
 import { CreditsModal } from './components/CreditsModal';
 import { DialogList } from './components/DialogList';
@@ -16,6 +17,7 @@ import { LoginFlow } from './components/LoginFlow';
 import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastContainer';
 import { TransferTray } from './components/TransferTray';
+import { UpdateBanner } from './components/UpdateBanner';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { WaterBackground } from './components/WaterBackground';
 import { useFolderUploadQueue } from './hooks/useFolderUploadQueue';
@@ -23,6 +25,7 @@ import { telegramService } from './services/telegramService';
 import type {
   AudioPlayerState,
   CloudFileItem,
+  ContactItem,
   DialogSummary,
   FavoriteFileRecord,
   FileCategory,
@@ -39,11 +42,13 @@ import type {
 import { formatTelegramError } from './utils/format';
 import {
   clearStoredAuth,
+  loadContacts,
   loadFavorites,
   loadMyFolderIds,
   loadReduceMotion,
   loadStoredAuth,
   loadTheme,
+  saveContacts,
   saveFavorites,
   saveMyFolderIds,
   saveReduceMotion,
@@ -57,6 +62,7 @@ const ROUTE_TO_SECTION: Record<string, NavSection> = {
   '/all-groups': 'all-groups',
   '/saved': 'saved',
   '/favorites': 'favorites',
+  '/contacts': 'contacts',
   '/search': 'search',
 };
 
@@ -65,6 +71,7 @@ const SECTION_TO_ROUTE: Record<NavSection, string> = {
   'all-groups': '/all-groups',
   saved: '/saved',
   favorites: '/favorites',
+  contacts: '/contacts',
   search: '/search',
 };
 
@@ -103,6 +110,7 @@ export const App: React.FC = () => {
   const [globalCategory, setGlobalCategory] = useState<FileCategory>('all');
 
   const [favorites, setFavorites] = useState<FavoriteFileRecord[]>([]);
+  const [contacts, setContacts] = useState<ContactItem[]>([]);
   const [favCategory, setFavCategory] = useState<FileCategory>('all');
   const [favQuery, setFavQuery] = useState('');
 
@@ -210,6 +218,7 @@ export const App: React.FC = () => {
         setUser(me);
         setMyFolderIds(loadMyFolderIds(me.id));
         setFavorites(loadFavorites(me.id));
+        setContacts(loadContacts(me.id));
         void loadDialogs(me);
       })
       .catch(() => {
@@ -227,11 +236,20 @@ export const App: React.FC = () => {
       setUser(me);
       setMyFolderIds(loadMyFolderIds(me.id));
       setFavorites(loadFavorites(me.id));
+      setContacts(loadContacts(me.id));
       navigateSection('my-folders');
       pushToast('success', `Signed in as ${me.displayName}`);
       void loadDialogs(me);
     },
     [loadDialogs, navigateSection, pushToast],
+  );
+
+  const handleContactsChange = useCallback(
+    (next: ContactItem[]) => {
+      setContacts(next);
+      if (user) saveContacts(user.id, next);
+    },
+    [user],
   );
 
   const handleLogout = useCallback(async () => {
@@ -247,6 +265,7 @@ export const App: React.FC = () => {
     setSelectedChatId(null);
     setChatItems([]);
     setGlobalItems([]);
+    setContacts([]);
     setTransfers([]);
     setLightbox(null);
     setVideoItem(null);
@@ -640,6 +659,7 @@ export const App: React.FC = () => {
   return (
     <>
       <WaterBackground reduceMotion={reduceMotion} />
+      <UpdateBanner />
 
       {restoring ? (
         <div className="login-page">
@@ -669,6 +689,7 @@ export const App: React.FC = () => {
             user={user}
             myFoldersCount={myFoldersCount}
             favoritesCount={favorites.length}
+            contactsCount={contacts.length}
             theme={theme}
             onToggleTheme={toggleTheme}
             reduceMotion={reduceMotion}
@@ -722,6 +743,13 @@ export const App: React.FC = () => {
               onOpenFile={handleOpenFile}
               onDownloadFile={handleDownloadFile}
               onToggleFavorite={handleToggleFavorite}
+            />
+          ) : section === 'contacts' ? (
+            <ContactsView
+              userId={user.id}
+              contacts={contacts}
+              onChangeContacts={handleContactsChange}
+              onToast={pushToast}
             />
           ) : section === 'search' ? (
             <FileBrowser

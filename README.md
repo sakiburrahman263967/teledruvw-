@@ -27,7 +27,7 @@ Get the latest APK from the **[Releases page](https://github.com/sakiburrahman26
 
 > 🌐 **No install?** Use Teledruvw right in your browser: **[teledruvw-web.vercel.app](https://teledruvw-web.vercel.app)**
 
-**Latest release — v1.0.16:** built-in audio player (listen to music/audio files inside the app) and in-app update checker with installer, so new GitHub releases reach you inside the app.
+**Latest release — v1.0.17:** adds a complete **Contacts** manager on both **Android and Web** (favorites, A–Z list, instant search, phone validation, duplicate detection, Call/SMS/WhatsApp/Telegram quick actions, `.vcf` import/export, device contact import on Android, and Telegram Saved Messages backup/restore), plus launch update checks on both platforms.
 
 ---
 
@@ -46,7 +46,8 @@ Built with **React + TypeScript + Vite** and **GramJS** (Telegram MTProto over W
 | 🔎 | In-chat and global search with media filters |
 | ⬆️⬇️ | Drag-and-drop chunked uploads, cancellable downloads with progress |
 | 🎬🎵 | Fullscreen image lightbox, video player, docked audio player with playlist |
-| 🎨 | Neumorphism + water-wave design, Light/Dark theme |
+| 📇 | **Contacts** — A–Z list, favorites, search, Call/SMS/WhatsApp/Telegram actions, duplicate detection, `.vcf` import/export, and Saved Messages backup/restore |
+| 🎨 | Neumorphism + water-wave design, Light/Dark theme, launch update notice |
 
 Run it locally:
 
@@ -165,6 +166,16 @@ Teledruvw turns your personal Telegram account into a Google Drive-style cloud. 
 | 📶 | **Wi-Fi Only Mode** | Downloads only on Wi-Fi |
 | ⏸️ | **Pause All / Resume All** | Control the whole queue from the Transfers screen |
 
+### 📇 Contacts (Android & Web)
+| | Feature | Details |
+|---|---|---|
+| 📋 | **Contact List & Favorites** | Initial-letter avatars, A–Z sorting, favorites pinned at top, instant search by name, number, or email |
+| ➕ | **Add, Edit & Delete** | Name, phone (validated), optional email/address/note, confirmation dialog before delete, duplicate phone detection |
+| 📞 | **Quick Actions** | Call, SMS, WhatsApp, and Telegram buttons directly on the contact details screen |
+| 📥 | **Import & Export** | Import from phone (`READ_CONTACTS` on Android), `.vcf` import/export on Web & Android |
+| ☁️ | **Telegram Backup & Restore** | Save `.vcf` backup to Telegram Saved Messages and restore it anytime |
+| 💾 | **Offline Storage** | Encrypted Room/SQLite on Android, `localStorage` on Web |
+
 ### 🔒 Security & Privacy
 | | Feature | Details |
 |---|---|---|
@@ -266,6 +277,7 @@ In your own Telegram account, inside the group, channel or Saved Messages you ch
 - [ ] 🏷️ Tags and custom collections
 - [x] 🌐 Web version (browser Telegram cloud drive) — live at [teledruvw-web.vercel.app](https://teledruvw-web.vercel.app)
 - [x] 🎵 Built-in audio player + in-app update checker (v1.0.16)
+- [x] 📇 Contacts manager with `.vcf` import/export & Telegram Saved Messages backup/restore (v1.0.17)
 - [ ] 🔎 Global search across all folders (Android)
 - [ ] 📤 Share links and multi-file share sheet
 

@@ -7,6 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.db.DatabaseKeyManager
 import com.example.data.db.TeledruvwDatabase
 import com.example.data.db.dao.AccountDao
+import com.example.data.db.dao.ContactDao
 import com.example.data.db.dao.DownloadTaskDao
 import com.example.data.db.dao.FavoriteDao
 import com.example.data.db.dao.FileDao
@@ -133,6 +134,35 @@ object DatabaseModule {
         }
     }
 
+    private val MIGRATION_3_4 = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `contacts` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `accountId` INTEGER NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `phone` TEXT NOT NULL,
+                    `normalizedPhone` TEXT NOT NULL,
+                    `email` TEXT NOT NULL,
+                    `address` TEXT NOT NULL,
+                    `note` TEXT NOT NULL,
+                    `isFavorite` INTEGER NOT NULL,
+                    `photoUri` TEXT,
+                    `createdAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_contacts_accountId_normalizedPhone` ON `contacts` (`accountId`, `normalizedPhone`)"
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_contacts_accountId_isFavorite_name` ON `contacts` (`accountId`, `isFavorite`, `name`)"
+            )
+        }
+    }
+
     @Provides
     @Singleton
     fun provideDatabase(
@@ -154,7 +184,7 @@ object DatabaseModule {
             builder.openHelperFactory(SupportOpenHelperFactory(passphrase))
         }
         return builder
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }
@@ -179,4 +209,7 @@ object DatabaseModule {
 
     @Provides
     fun provideMyFolderDao(db: TeledruvwDatabase): MyFolderDao = db.myFolderDao()
+
+    @Provides
+    fun provideContactDao(db: TeledruvwDatabase): ContactDao = db.contactDao()
 }

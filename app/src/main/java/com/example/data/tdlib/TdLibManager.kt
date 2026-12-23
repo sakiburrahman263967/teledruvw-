@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.drinkless.tdlib.TdApi
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -762,6 +763,86 @@ class TdLibManager @Inject constructor(
             ?: throw IllegalStateException("TDLib session not active")
         val msgObj = bridge.send(handle, bridge.buildSendFileMessage(chatId, localPath, mime, caption))
         return bridge.parseMessage(msgObj)
+    }
+
+    suspend fun getSavedMessagesChatId(accountId: Long): Long {
+        val existing = folderDao.getAllForAccount(accountId)
+            .firstOrNull { it.type == FolderType.SAVED_MESSAGES.name }
+        if (existing != null) return existing.chatId
+
+        val handle = ensureClient(accountId)
+            ?: throw IllegalStateException("Please sign in to Telegram first")
+        val userId = currentUserId.takeIf { it > 0L }
+            ?: accountDao.getById(accountId)?.tdlibUserId?.takeIf { it > 0L }
+            ?: bridge.parseUser(bridge.send(handle, bridge.buildGetMe())).id.also { currentUserId = it }
+        val chatObj = bridge.send(handle, bridge.buildCreatePrivateChat(userId))
+        bridge.parseChat(chatObj)?.let { upsertChatFolder(accountId, it) }
+        return chatObj.id
+    }
+
+    suspend fun findLatestContactsBackup(accountId: Long): TdMessage? {
+        val handle = ensureClient(accountId)
+            ?: throw IllegalStateException("Please sign in to Telegram first")
+        val savedChatId = getSavedMessagesChatId(accountId)
+        val found = bridge.send(
+            handle,
+            bridge.buildSearchChatMessages(
+                chatId = savedChatId,
+                query = "teledruvw_contacts",
+                fromMessageId = 0L,
+                limit = 20,
+                filter = TdApi.SearchMessagesFilterDocument()
+            )
+        )
+        val candidates = bridge.parseFoundMessages(found)
+            .filter { msg ->
+                val name = msg.file?.name.orEmpty().lowercase()
+                name.endsWith(".vcf") || name.contains("teledruvw_contacts")
+            }
+            .sortedByDescending { it.dateMillis }
+        if (candidates.isNotEmpty()) return candidates.first()
+
+        // Fallback: scan recent documents for any .vcf file
+        val allDocs = bridge.send(
+            handle,
+            bridge.buildSearchChatMessages(
+                chatId = savedChatId,
+                query = "",
+                fromMessageId = 0L,
+                limit = 50,
+                filter = TdApi.SearchMessagesFilterDocument()
+            )
+        )
+        return bridge.parseFoundMessages(allDocs)
+            .filter { msg ->
+                val name = msg.file?.name.orEmpty().lowercase()
+                val mime = msg.file?.mime.orEmpty().lowercase()
+                name.endsWith(".vcf") || mime.contains("vcard")
+            }
+            .maxByOrNull { it.dateMillis }
+    }
+
+    suspend fun downloadFileToLocalPath(
+        accountId: Long,
+        fileId: Int,
+        timeoutMs: Long = 30_000L
+    ): String {
+        val initial = startDownloadFile(accountId, fileId, offset = 0L, priority = 32)
+        if (initial.isDownloadingCompleted && !initial.localPath.isNullOrBlank() && File(initial.localPath).exists()) {
+            return initial.localPath
+        }
+        return withTimeout(timeoutMs) {
+            var resolvedPath: String? = null
+            fileUpdates.first { info ->
+                if (info.id == fileId && info.isDownloadingCompleted && !info.localPath.isNullOrBlank()) {
+                    resolvedPath = info.localPath
+                    true
+                } else {
+                    false
+                }
+            }
+            resolvedPath ?: error("Backup file download did not complete")
+        }
     }
 
     fun getAccountStorageDir(accountId: Long): File =

@@ -133,6 +133,9 @@ class TdLibClientBridge @Inject constructor() {
 
     fun buildGetChat(chatId: Long): TdApi.GetChat = TdApi.GetChat(chatId)
 
+    fun buildCreatePrivateChat(userId: Long): TdApi.CreatePrivateChat =
+        TdApi.CreatePrivateChat(userId, false)
+
     fun buildOpenChat(chatId: Long): TdApi.OpenChat = TdApi.OpenChat(chatId)
 
     fun buildCloseChat(chatId: Long): TdApi.CloseChat = TdApi.CloseChat(chatId)

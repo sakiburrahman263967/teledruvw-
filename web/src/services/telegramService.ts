@@ -420,7 +420,7 @@ class TelegramService {
       baseLogger: new Logger(LogLevel.ERROR),
       deviceModel: 'Teledruvw Web',
       systemVersion: 'Browser',
-      appVersion: '1.0.0',
+      appVersion: '1.0.17',
     });
   }
 

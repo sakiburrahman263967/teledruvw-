@@ -72,4 +72,44 @@
     <string name="update_settings_checking">Checking…</string>
     <string name="update_settings_update">Update</string>
     <string name="update_settings_up_to_date">You\'re on the latest version</string>
+
+    <!-- Contacts -->
+    <string name="contacts_title">Contacts</string>
+    <string name="contacts_search_placeholder">Search by name or number…</string>
+    <string name="contacts_favorites_header">Favorites</string>
+    <string name="contacts_all_header">All Contacts</string>
+    <string name="contacts_empty_title">No contacts yet</string>
+    <string name="contacts_empty_subtitle">Save important numbers offline, sync backups to Telegram Saved Messages, and reach people quickly.</string>
+    <string name="contacts_add_first">Add your first contact</string>
+    <string name="contacts_add_title">Add Contact</string>
+    <string name="contacts_edit_title">Edit Contact</string>
+    <string name="contacts_field_name">Full name</string>
+    <string name="contacts_field_phone">Phone number</string>
+    <string name="contacts_field_email">Email (optional)</string>
+    <string name="contacts_field_address">Address (optional)</string>
+    <string name="contacts_field_note">Note (optional)</string>
+    <string name="contacts_error_name_required">Please enter a contact name.</string>
+    <string name="contacts_error_phone_invalid">Enter a valid phone number (6–18 digits).</string>
+    <string name="contacts_duplicate_title">Duplicate Phone Number</string>
+    <string name="contacts_duplicate_message">\"%1$s\" (%2$s) already uses this phone number.</string>
+    <string name="contacts_save_anyway">Save anyway</string>
+    <string name="contacts_save">Save</string>
+    <string name="contacts_edit">Edit</string>
+    <string name="contacts_delete">Delete</string>
+    <string name="contacts_delete_confirm_title">Delete contact?</string>
+    <string name="contacts_delete_confirm_message">Remove \"%1$s\" from your saved contacts?</string>
+    <string name="contacts_action_call">Call</string>
+    <string name="contacts_action_sms">SMS</string>
+    <string name="contacts_action_whatsapp">WhatsApp</string>
+    <string name="contacts_action_telegram">Telegram</string>
+    <string name="contacts_import_phone">Import from Phone</string>
+    <string name="contacts_import_vcf">Import .vcf file</string>
+    <string name="contacts_export_vcf">Export .vcf file</string>
+    <string name="contacts_backup_telegram">Backup to Saved Messages</string>
+    <string name="contacts_restore_telegram">Restore from Saved Messages</string>
+    <string name="contacts_permission_denied">Contacts permission denied. You can also import a .vcf file instead.</string>
+    <string name="contacts_cd_add">Add contact</string>
+    <string name="contacts_cd_more">Contacts options</string>
+    <string name="contacts_cd_star">Toggle favorite</string>
+    <string name="contacts_cd_back">Back to contacts list</string>
 </resources>

@@ -46,4 +46,7 @@ data object TransfersRoute
 data object FavoritesRoute
 
 @Serializable
+data object ContactsRoute
+
+@Serializable
 data object SettingsRoute

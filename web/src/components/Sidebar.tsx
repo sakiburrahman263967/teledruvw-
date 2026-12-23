@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Bookmark,
+  BookUser,
   Droplets,
   FolderHeart,
   Info,
@@ -22,6 +23,7 @@ interface SidebarProps {
   user: TelegramUserInfo;
   myFoldersCount: number;
   favoritesCount: number;
+  contactsCount: number;
   theme: ThemeMode;
   onToggleTheme: () => void;
   reduceMotion: boolean;
@@ -40,6 +42,7 @@ const NAV_ITEMS: Array<{
   { id: 'all-groups', label: 'All Groups', shortLabel: 'All', icon: Users },
   { id: 'saved', label: 'Saved Messages', shortLabel: 'Saved', icon: Bookmark },
   { id: 'favorites', label: 'Favorites', shortLabel: 'Starred', icon: Star },
+  { id: 'contacts', label: 'Contacts', shortLabel: 'Contacts', icon: BookUser },
   { id: 'search', label: 'Search', shortLabel: 'Search', icon: Search },
 ];
 
@@ -49,6 +52,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   user,
   myFoldersCount,
   favoritesCount,
+  contactsCount,
   theme,
   onToggleTheme,
   reduceMotion,
@@ -100,7 +104,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 ? myFoldersCount
                 : item.id === 'favorites' && favoritesCount > 0
                   ? favoritesCount
-                  : null;
+                  : item.id === 'contacts' && contactsCount > 0
+                    ? contactsCount
+                    : null;
             return (
               <button
                 key={item.id}

@@ -2,24 +2,31 @@ package com.example.presentation.navigation
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.StarOutline
@@ -27,15 +34,14 @@ import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -54,7 +60,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -70,6 +79,7 @@ import com.example.domain.model.AuthState
 import com.example.domain.model.CloudFile
 import com.example.presentation.allgroups.AllGroupsScreen
 import com.example.presentation.camera.CameraCaptureSheet
+import com.example.presentation.contacts.ContactsScreen
 import com.example.presentation.favorites.FavoritesScreen
 import com.example.presentation.folder.FolderDetailScreen
 import com.example.presentation.home.HomeScreen
@@ -127,18 +137,25 @@ fun TeledruvwNavHost(
             testTag = "nav_tab_home"
         ),
         BottomNavTab(
-            label = "Transfers",
-            selectedIcon = Icons.Filled.SwapVert,
-            unselectedIcon = Icons.Outlined.SwapVert,
-            route = TransfersRoute,
-            testTag = "nav_tab_transfers",
-            badgeCount = activeTransferCount
+            label = "Contacts",
+            selectedIcon = Icons.Filled.Contacts,
+            unselectedIcon = Icons.Outlined.Contacts,
+            route = ContactsRoute,
+            testTag = "nav_tab_contacts"
         )
     )
 
     val rightTabs = listOf(
         BottomNavTab(
-            label = "Favorites",
+            label = "Queue",
+            selectedIcon = Icons.Filled.SwapVert,
+            unselectedIcon = Icons.Outlined.SwapVert,
+            route = TransfersRoute,
+            testTag = "nav_tab_transfers",
+            badgeCount = activeTransferCount
+        ),
+        BottomNavTab(
+            label = "Stars",
             selectedIcon = Icons.Filled.Star,
             unselectedIcon = Icons.Outlined.StarOutline,
             route = FavoritesRoute,
@@ -158,6 +175,7 @@ fun TeledruvwNavHost(
 
     val showTopLevelNav = currentDest?.let { dest ->
         dest.hasRoute<HomeRoute>() ||
+            dest.hasRoute<ContactsRoute>() ||
             dest.hasRoute<TransfersRoute>() ||
             dest.hasRoute<FavoritesRoute>() ||
             dest.hasRoute<SettingsRoute>()
@@ -187,6 +205,7 @@ fun TeledruvwNavHost(
         currentDest?.hierarchy?.any {
             when (tab.route) {
                 is HomeRoute -> it.hasRoute<HomeRoute>()
+                ContactsRoute -> it.hasRoute<ContactsRoute>()
                 TransfersRoute -> it.hasRoute<TransfersRoute>()
                 FavoritesRoute -> it.hasRoute<FavoritesRoute>()
                 SettingsRoute -> it.hasRoute<SettingsRoute>()
@@ -218,106 +237,66 @@ fun TeledruvwNavHost(
                         }
                     )
                     if (showTopLevelNav && !useRail) {
-                        NavigationBar(
-                            containerColor = neu.surfaceElevated,
-                            windowInsets = WindowInsets.navigationBars
+                        Surface(
+                            color = neu.surfaceElevated,
+                            shadowElevation = 10.dp,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                        leftTabs.forEach { tab ->
-                            val selected = isTabSelected(tab)
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateToTab(tab.route) },
-                                icon = {
-                                    BadgedBox(
-                                        badge = {
-                                            if (tab.badgeCount > 0) {
-                                                Badge(containerColor = neu.waterPrimary) {
-                                                    Text(tab.badgeCount.toString())
-                                                }
-                                            }
-                                        }
-                                    ) {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label
-                                        )
-                                    }
-                                },
-                                label = { Text(tab.label) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = neu.waterPrimary,
-                                    selectedTextColor = neu.waterPrimary,
-                                    indicatorColor = neu.waterPrimary.copy(alpha = 0.14f)
-                                ),
-                                modifier = Modifier.testTag(tab.testTag)
-                            )
-                        }
-
-                        // Center Camera action in the middle of the Bottom Navigation bar
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .align(Alignment.CenterVertically),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
+                            Row(
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .size(52.dp)
-                                    .shadow(6.dp, CircleShape)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.linearGradient(
-                                            colors = listOf(neu.waterPrimary, neu.waterAccent)
-                                        )
-                                    )
-                                    .clickable(
-                                        role = Role.Button,
-                                        onClickLabel = "Camera capture to Telegram"
-                                    ) { showCameraCaptureSheet = true }
-                                    .testTag("nav_camera_button"),
-                                contentAlignment = Alignment.Center
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.PhotoCamera,
-                                    contentDescription = "Capture photo or video to Telegram",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(24.dp)
-                                )
+                                leftTabs.forEach { tab ->
+                                    val selected = isTabSelected(tab)
+                                    CompactBottomNavItem(
+                                        tab = tab,
+                                        selected = selected,
+                                        onClick = { navigateToTab(tab.route) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .padding(horizontal = 2.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .size(48.dp)
+                                        .shadow(5.dp, CircleShape)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.linearGradient(
+                                                colors = listOf(neu.waterPrimary, neu.waterAccent)
+                                            )
+                                        )
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClickLabel = "Camera capture to Telegram"
+                                        ) { showCameraCaptureSheet = true }
+                                        .testTag("nav_camera_button"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PhotoCamera,
+                                        contentDescription = "Capture photo or video to Telegram",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+
+                                rightTabs.forEach { tab ->
+                                    val selected = isTabSelected(tab)
+                                    CompactBottomNavItem(
+                                        tab = tab,
+                                        selected = selected,
+                                        onClick = { navigateToTab(tab.route) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
-
-                        rightTabs.forEach { tab ->
-                            val selected = isTabSelected(tab)
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateToTab(tab.route) },
-                                icon = {
-                                    BadgedBox(
-                                        badge = {
-                                            if (tab.badgeCount > 0) {
-                                                Badge(containerColor = neu.waterPrimary) {
-                                                    Text(tab.badgeCount.toString())
-                                                }
-                                            }
-                                        }
-                                    ) {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label
-                                        )
-                                    }
-                                },
-                                label = { Text(tab.label) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = neu.waterPrimary,
-                                    selectedTextColor = neu.waterPrimary,
-                                    indicatorColor = neu.waterPrimary.copy(alpha = 0.14f)
-                                ),
-                                modifier = Modifier.testTag(tab.testTag)
-                            )
-                        }
-                    }
                     }
                 }
             }
@@ -548,6 +527,10 @@ fun TeledruvwNavHost(
                         )
                     }
 
+                    composable<ContactsRoute> {
+                        ContactsScreen()
+                    }
+
                     composable<TransfersRoute> {
                         TransfersScreen()
                     }
@@ -611,6 +594,60 @@ fun TeledruvwNavHost(
             },
             onOpenExternal = onOpenExternalAudio,
             onStop = audioPlaybackController::stopAndDismiss
+        )
+    }
+}
+
+@Composable
+private fun CompactBottomNavItem(
+    tab: BottomNavTab,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val neu = LocalNeumorphicColors.current
+    val tint = if (selected) neu.waterPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Column(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .defaultMinSize(minHeight = 52.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) neu.waterPrimary.copy(alpha = 0.12f) else Color.Transparent)
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 2.dp)
+            .testTag(tab.testTag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        BadgedBox(
+            badge = {
+                if (tab.badgeCount > 0) {
+                    Badge(containerColor = neu.waterPrimary) {
+                        Text(
+                            text = if (tab.badgeCount > 99) "99+" else tab.badgeCount.toString(),
+                            fontSize = 9.sp
+                        )
+                    }
+                }
+            }
+        ) {
+            Icon(
+                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                contentDescription = tab.label,
+                tint = tint,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = tab.label,
+            color = tint,
+            fontSize = 10.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

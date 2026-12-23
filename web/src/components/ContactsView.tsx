@@ -1,0 +1,872 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CloudDownload,
+  CloudUpload,
+  Download,
+  Edit3,
+  Mail,
+  MapPin,
+  MessageSquare,
+  Phone,
+  Search,
+  Send,
+  Star,
+  StickyNote,
+  Trash2,
+  Upload,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import type { ContactItem, ToastKind } from '../types';
+import { APP_VERSION } from '../constants';
+import { telegramService } from '../services/telegramService';
+import { formatTelegramError, getInitials } from '../utils/format';
+import {
+  buildTelegramUrl,
+  buildWhatsAppUrl,
+  downloadVcfFile,
+  isSamePhone,
+  isValidPhone,
+  normalizePhone,
+  parseVCard,
+  serializeVCard,
+  VCARD_BACKUP_FILENAME,
+  VCARD_MIME,
+  type ParsedVCardContact,
+} from '../utils/vcard';
+
+interface ContactsViewProps {
+  userId: string;
+  contacts: ContactItem[];
+  onChangeContacts: (next: ContactItem[]) => void;
+  onToast: (kind: ToastKind, text: string) => void;
+}
+
+interface ContactFormValues {
+  id: string | null;
+  name: string;
+  phone: string;
+  email: string;
+  address: string;
+  note: string;
+  isFavorite: boolean;
+}
+
+const EMPTY_FORM: ContactFormValues = {
+  id: null,
+  name: '',
+  phone: '',
+  email: '',
+  address: '',
+  note: '',
+  isFavorite: false,
+};
+
+function makeContactId(): string {
+  return `ct_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export const ContactsView: React.FC<ContactsViewProps> = ({
+  userId,
+  contacts,
+  onChangeContacts,
+  onToast,
+}) => {
+  const [search, setSearch] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [form, setForm] = useState<ContactFormValues>(EMPTY_FORM);
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [duplicateMatch, setDuplicateMatch] = useState<ContactItem | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<ContactItem | null>(null);
+  const [busyLabel, setBusyLabel] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const { favorites, regular } = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const qDigits = normalizePhone(search);
+    const filtered = !q
+      ? contacts
+      : contacts.filter(
+          (c) =>
+            c.name.toLowerCase().includes(q) ||
+            c.phone.toLowerCase().includes(q) ||
+            (qDigits.length > 0 && c.normalizedPhone.includes(qDigits)) ||
+            c.email.toLowerCase().includes(q),
+        );
+    const sorted = [...filtered].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+    return {
+      favorites: sorted.filter((c) => c.isFavorite),
+      regular: sorted.filter((c) => !c.isFavorite),
+    };
+  }, [contacts, search]);
+
+  const selectedContact = useMemo(
+    () => contacts.find((c) => c.id === selectedId) ?? null,
+    [contacts, selectedId],
+  );
+
+  const openAddForm = () => {
+    setForm(EMPTY_FORM);
+    setNameError(null);
+    setPhoneError(null);
+    setDuplicateMatch(null);
+    setFormOpen(true);
+  };
+
+  const openEditForm = (contact: ContactItem) => {
+    setForm({
+      id: contact.id,
+      name: contact.name,
+      phone: contact.phone,
+      email: contact.email,
+      address: contact.address,
+      note: contact.note,
+      isFavorite: contact.isFavorite,
+    });
+    setNameError(null);
+    setPhoneError(null);
+    setDuplicateMatch(null);
+    setFormOpen(true);
+  };
+
+  const handleSave = (forceDuplicate = false) => {
+    const nameTrim = form.name.trim();
+    const phoneTrim = form.phone.trim();
+    let hasErr = false;
+    if (!nameTrim) {
+      setNameError('Please enter a contact name.');
+      hasErr = true;
+    } else {
+      setNameError(null);
+    }
+    if (!isValidPhone(phoneTrim)) {
+      setPhoneError('Enter a valid phone number (6–18 digits).');
+      hasErr = true;
+    } else {
+      setPhoneError(null);
+    }
+    if (hasErr) return;
+
+    const norm = normalizePhone(phoneTrim);
+    if (!forceDuplicate) {
+      const dup = contacts.find((c) => c.id !== form.id && isSamePhone(c.normalizedPhone, norm));
+      if (dup) {
+        setDuplicateMatch(dup);
+        return;
+      }
+    }
+
+    const now = Date.now();
+    if (form.id) {
+      const next = contacts.map((c) =>
+        c.id === form.id
+          ? {
+              ...c,
+              name: nameTrim,
+              phone: phoneTrim,
+              normalizedPhone: norm,
+              email: form.email.trim(),
+              address: form.address.trim(),
+              note: form.note.trim(),
+              isFavorite: form.isFavorite,
+              updatedAt: now,
+            }
+          : c,
+      );
+      onChangeContacts(next);
+      onToast('success', `Updated ${nameTrim}`);
+    } else {
+      const created: ContactItem = {
+        id: makeContactId(),
+        name: nameTrim,
+        phone: phoneTrim,
+        normalizedPhone: norm,
+        email: form.email.trim(),
+        address: form.address.trim(),
+        note: form.note.trim(),
+        isFavorite: form.isFavorite,
+        createdAt: now,
+        updatedAt: now,
+      };
+      onChangeContacts([created, ...contacts]);
+      setSelectedId(created.id);
+      onToast('success', `Added ${nameTrim}`);
+    }
+    setFormOpen(false);
+    setDuplicateMatch(null);
+  };
+
+  const handleToggleFavorite = (contact: ContactItem) => {
+    const next = contacts.map((c) =>
+      c.id === contact.id ? { ...c, isFavorite: !c.isFavorite, updatedAt: Date.now() } : c,
+    );
+    onChangeContacts(next);
+  };
+
+  const handleConfirmDelete = () => {
+    if (!confirmDelete) return;
+    const next = contacts.filter((c) => c.id !== confirmDelete.id);
+    onChangeContacts(next);
+    if (selectedId === confirmDelete.id) setSelectedId(null);
+    onToast('info', `Deleted ${confirmDelete.name}`);
+    setConfirmDelete(null);
+  };
+
+  const mergeParsedContacts = (parsed: ParsedVCardContact[], sourceLabel: string) => {
+    const existingNorms = contacts.map((c) => c.normalizedPhone);
+    const toAdd: ContactItem[] = [];
+    let duplicates = 0;
+    let invalid = 0;
+    const now = Date.now();
+
+    for (const item of parsed) {
+      const norm = normalizePhone(item.phone);
+      if (norm.length < 6) {
+        invalid += 1;
+        continue;
+      }
+      if (existingNorms.some((existing) => isSamePhone(existing, norm))) {
+        duplicates += 1;
+        continue;
+      }
+      existingNorms.push(norm);
+      toAdd.push({
+        id: makeContactId(),
+        name: item.name.trim() || item.phone.trim(),
+        phone: item.phone.trim(),
+        normalizedPhone: norm,
+        email: item.email.trim(),
+        address: item.address.trim(),
+        note: item.note.trim(),
+        isFavorite: false,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    if (toAdd.length > 0) {
+      onChangeContacts([...toAdd, ...contacts]);
+    }
+    const parts = [`${toAdd.length} added`];
+    if (duplicates > 0) parts.push(`${duplicates} duplicates skipped`);
+    if (invalid > 0) parts.push(`${invalid} invalid skipped`);
+    onToast('success', `${sourceLabel}: ${parts.join(', ')}`);
+  };
+
+  const handleImportVcfChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBusyLabel('Importing .vcf file…');
+    try {
+      const text = await file.text();
+      const parsed = parseVCard(text);
+      if (parsed.length === 0) {
+        onToast('error', 'No valid contacts found in this .vcf file.');
+        return;
+      }
+      mergeParsedContacts(parsed, 'vCard import');
+    } catch {
+      onToast('error', 'Failed to read selected .vcf file.');
+    } finally {
+      setBusyLabel(null);
+    }
+  };
+
+  const handleExportVcf = () => {
+    if (contacts.length === 0) {
+      onToast('info', 'No contacts to export yet.');
+      return;
+    }
+    downloadVcfFile(contacts, VCARD_BACKUP_FILENAME);
+    onToast('success', `Exported ${contacts.length} contacts to ${VCARD_BACKUP_FILENAME}`);
+  };
+
+  const handleBackupToTelegram = async () => {
+    if (contacts.length === 0) {
+      onToast('info', 'Add at least one contact before backing up.');
+      return;
+    }
+    setBusyLabel('Backing up to Saved Messages…');
+    try {
+      const vcfText = serializeVCard(contacts);
+      const file = new File([vcfText], VCARD_BACKUP_FILENAME, { type: VCARD_MIME });
+      await telegramService.uploadFile(userId, 'Saved Messages', file, undefined, undefined, {
+        caption: `Teledruvw Contacts Backup v${APP_VERSION} (${contacts.length} contacts)`,
+      });
+      onToast('success', `Backed up ${contacts.length} contacts to Saved Messages`);
+    } catch (err) {
+      onToast('error', `Backup failed: ${formatTelegramError(err)}`);
+    } finally {
+      setBusyLabel(null);
+    }
+  };
+
+  const handleRestoreFromTelegram = async () => {
+    setBusyLabel('Restoring from Saved Messages…');
+    try {
+      const res = await telegramService.getMessages(userId, 'Saved Messages', {
+        limit: 50,
+        category: 'docs',
+        search: 'teledruvw_contacts',
+      });
+      let candidates = res.items.filter((i) => i.name.toLowerCase().endsWith('.vcf'));
+      if (candidates.length === 0) {
+        const fallback = await telegramService.getMessages(userId, 'Saved Messages', {
+          limit: 60,
+          category: 'docs',
+        });
+        candidates = fallback.items.filter(
+          (i) => i.name.toLowerCase().endsWith('.vcf') || i.mimeType.toLowerCase().includes('vcard'),
+        );
+      }
+      if (candidates.length === 0) {
+        onToast('info', 'No contacts backup (.vcf) found in Saved Messages.');
+        return;
+      }
+      const latest = [...candidates].sort((a, b) => b.date - a.date)[0];
+      const { blob, url } = await telegramService.downloadFileBlob(latest);
+      try {
+        const text = await blob.text();
+        const parsed = parseVCard(text);
+        if (parsed.length === 0) {
+          onToast('error', 'Backup file contains no valid contacts.');
+          return;
+        }
+        mergeParsedContacts(parsed, 'Telegram restore');
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    } catch (err) {
+      onToast('error', `Restore failed: ${formatTelegramError(err)}`);
+    } finally {
+      setBusyLabel(null);
+    }
+  };
+
+  const renderContactRow = (c: ContactItem) => {
+    const active = selectedId === c.id;
+    return (
+      <div
+        key={c.id}
+        className={`contact-row${active ? ' active' : ''}`}
+        onClick={() => setSelectedId(c.id)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setSelectedId(c.id);
+          }
+        }}
+      >
+        <div
+          className="avatar"
+          style={
+            c.isFavorite
+              ? { background: 'linear-gradient(135deg, #f59e0b, var(--water-primary))' }
+              : undefined
+          }
+        >
+          {getInitials(c.name)}
+        </div>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div className="truncate" style={{ fontWeight: 600, fontSize: '0.95rem' }}>
+            {c.name}
+          </div>
+          <div className="truncate" style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+            {c.phone}
+          </div>
+        </div>
+        <button
+          type="button"
+          className="neu-icon-btn"
+          style={{ width: 38, height: 38, minWidth: 38, minHeight: 38 }}
+          aria-label={c.isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+          title={c.isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+          onClick={(e) => {
+            e.stopPropagation();
+            handleToggleFavorite(c);
+          }}
+        >
+          <Star
+            size={17}
+            fill={c.isFavorite ? '#f59e0b' : 'none'}
+            color={c.isFavorite ? '#f59e0b' : 'currentColor'}
+          />
+        </button>
+      </div>
+    );
+  };
+
+  const renderDetailContent = (c: ContactItem) => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <button
+          type="button"
+          className={`neu-icon-btn${c.isFavorite ? ' active' : ''}`}
+          onClick={() => handleToggleFavorite(c)}
+          aria-label={c.isFavorite ? 'Unstar contact' : 'Star contact'}
+        >
+          <Star
+            size={18}
+            fill={c.isFavorite ? '#f59e0b' : 'none'}
+            color={c.isFavorite ? '#f59e0b' : 'currentColor'}
+          />
+        </button>
+        <button
+          type="button"
+          className="neu-icon-btn"
+          onClick={() => setSelectedId(null)}
+          aria-label="Close contact details"
+        >
+          <X size={18} />
+        </button>
+      </div>
+
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: 6 }}>
+        <div
+          className="avatar"
+          style={{
+            width: 82,
+            height: 82,
+            fontSize: '1.65rem',
+            background: c.isFavorite
+              ? 'linear-gradient(135deg, #f59e0b, var(--water-primary))'
+              : undefined,
+          }}
+        >
+          {getInitials(c.name)}
+        </div>
+        <h2 style={{ margin: '6px 0 0', fontSize: '1.3rem', fontWeight: 700 }}>{c.name}</h2>
+        <div style={{ color: 'var(--water-primary)', fontWeight: 600, fontSize: '1rem' }}>{c.phone}</div>
+      </div>
+
+      <div className="quick-action-grid">
+        <a href={`tel:${encodeURIComponent(c.phone)}`} className="quick-action-tile" style={{ color: '#1e9e89' }}>
+          <Phone size={20} />
+          <span>Call</span>
+        </a>
+        <a href={`sms:${encodeURIComponent(c.phone)}`} className="quick-action-tile" style={{ color: 'var(--water-primary)' }}>
+          <MessageSquare size={20} />
+          <span>SMS</span>
+        </a>
+        <a
+          href={buildWhatsAppUrl(c.phone)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="quick-action-tile"
+          style={{ color: '#25d366' }}
+        >
+          <MessageSquare size={20} />
+          <span>WhatsApp</span>
+        </a>
+        <a
+          href={buildTelegramUrl(c.phone)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="quick-action-tile"
+          style={{ color: '#26a5e4' }}
+        >
+          <Send size={20} />
+          <span>Telegram</span>
+        </a>
+      </div>
+
+      {(c.email || c.address || c.note) && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {c.email && (
+            <div className="neu-pressed" style={{ padding: 12, display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+              <Mail size={17} style={{ color: 'var(--water-primary)', marginTop: 2, flexShrink: 0 }} />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Email</div>
+                <div style={{ fontSize: '0.9rem', wordBreak: 'break-word' }}>{c.email}</div>
+              </div>
+            </div>
+          )}
+          {c.address && (
+            <div className="neu-pressed" style={{ padding: 12, display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+              <MapPin size={17} style={{ color: 'var(--water-primary)', marginTop: 2, flexShrink: 0 }} />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Address</div>
+                <div style={{ fontSize: '0.9rem', wordBreak: 'break-word' }}>{c.address}</div>
+              </div>
+            </div>
+          )}
+          {c.note && (
+            <div className="neu-pressed" style={{ padding: 12, display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+              <StickyNote size={17} style={{ color: 'var(--water-primary)', marginTop: 2, flexShrink: 0 }} />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Note</div>
+                <div style={{ fontSize: '0.9rem', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{c.note}</div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
+        <button type="button" className="neu-btn neu-btn-accent" style={{ flex: 1 }} onClick={() => openEditForm(c)}>
+          <Edit3 size={16} />
+          Edit
+        </button>
+        <button
+          type="button"
+          className="neu-btn neu-btn-danger"
+          style={{ flex: 1 }}
+          onClick={() => setConfirmDelete(c)}
+        >
+          <Trash2 size={16} />
+          Delete
+        </button>
+      </div>
+    </div>
+  );
+
+  const hasResults = favorites.length > 0 || regular.length > 0;
+
+  return (
+    <main className="neu-raised pane" style={{ overflow: 'hidden' }}>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".vcf,text/vcard,text/x-vcard"
+        style={{ display: 'none' }}
+        onChange={(e) => void handleImportVcfChange(e)}
+      />
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>Contacts</h1>
+          <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+            {contacts.length} saved · {contacts.filter((c) => c.isFavorite).length} favorites · Stored locally
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+          <button type="button" className="neu-btn neu-btn-accent" onClick={openAddForm}>
+            <UserPlus size={16} />
+            Add Contact
+          </button>
+          <button
+            type="button"
+            className="neu-btn"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={Boolean(busyLabel)}
+            title="Import .vcf file"
+          >
+            <Upload size={16} />
+            Import .vcf
+          </button>
+          <button
+            type="button"
+            className="neu-btn"
+            onClick={handleExportVcf}
+            disabled={contacts.length === 0 || Boolean(busyLabel)}
+            title="Export contacts as .vcf"
+          >
+            <Download size={16} />
+            Export
+          </button>
+          <button
+            type="button"
+            className="neu-btn"
+            onClick={() => void handleBackupToTelegram()}
+            disabled={contacts.length === 0 || Boolean(busyLabel)}
+            title="Backup contacts to Telegram Saved Messages"
+          >
+            <CloudUpload size={16} />
+            Backup
+          </button>
+          <button
+            type="button"
+            className="neu-btn"
+            onClick={() => void handleRestoreFromTelegram()}
+            disabled={Boolean(busyLabel)}
+            title="Restore contacts from Telegram Saved Messages"
+          >
+            <CloudDownload size={16} />
+            Restore
+          </button>
+        </div>
+      </div>
+
+      <div className="neu-input-wrap">
+        <Search size={17} style={{ color: 'var(--water-primary)', flexShrink: 0 }} />
+        <input
+          type="text"
+          className="neu-input"
+          placeholder="Search by name, phone number, or email…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        {search && (
+          <button
+            type="button"
+            className="neu-icon-btn"
+            style={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
+            onClick={() => setSearch('')}
+            aria-label="Clear search"
+          >
+            <X size={14} />
+          </button>
+        )}
+      </div>
+
+      {busyLabel && (
+        <div className="neu-pressed" style={{ padding: '10px 14px', fontSize: '0.86rem', color: 'var(--water-primary)', fontWeight: 600 }}>
+          {busyLabel}
+        </div>
+      )}
+
+      <div className={`contacts-split${selectedContact ? ' has-detail' : ''}`}>
+        <div className="pane-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {!hasResults ? (
+            <div
+              className="neu-pressed"
+              style={{
+                padding: '38px 24px',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                textAlign: 'center',
+                gap: 12,
+                marginTop: 12,
+              }}
+            >
+              <div
+                style={{
+                  width: 60,
+                  height: 60,
+                  borderRadius: 18,
+                  background: 'rgba(74, 144, 226, 0.14)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: 'var(--water-primary)',
+                }}
+              >
+                <Users size={28} />
+              </div>
+              <div style={{ fontWeight: 700, fontSize: '1.12rem' }}>
+                {search.trim() ? 'No matching contacts' : 'No contacts yet'}
+              </div>
+              <div style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', maxWidth: 360 }}>
+                {search.trim()
+                  ? 'Try another name or phone number.'
+                  : 'Save contacts offline in your browser, import/export .vcf files, or back up straight to Telegram Saved Messages.'}
+              </div>
+              {!search.trim() && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center', marginTop: 4 }}>
+                  <button type="button" className="neu-btn neu-btn-accent" onClick={openAddForm}>
+                    <UserPlus size={16} />
+                    Add your first contact
+                  </button>
+                  <button type="button" className="neu-btn" onClick={() => fileInputRef.current?.click()}>
+                    <Upload size={16} />
+                    Import .vcf
+                  </button>
+                  <button type="button" className="neu-btn" onClick={() => void handleRestoreFromTelegram()}>
+                    <CloudDownload size={16} />
+                    Restore Backup
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              {favorites.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div className="contacts-section-label">
+                    <span className="dot" style={{ background: '#f59e0b' }} />
+                    Favorites ({favorites.length})
+                  </div>
+                  {favorites.map(renderContactRow)}
+                </div>
+              )}
+              {regular.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: favorites.length > 0 ? 6 : 0 }}>
+                  <div className="contacts-section-label">
+                    <span className="dot" style={{ background: 'var(--water-primary)' }} />
+                    All Contacts ({regular.length})
+                  </div>
+                  {regular.map(renderContactRow)}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {selectedContact && (
+          <aside className="neu-raised-sm contact-detail-pane">
+            {renderDetailContent(selectedContact)}
+          </aside>
+        )}
+      </div>
+
+      {formOpen && (
+        <div className="modal-backdrop" onClick={() => setFormOpen(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+              <h2 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 700 }}>
+                {form.id ? 'Edit Contact' : 'Add Contact'}
+              </h2>
+              <button type="button" className="neu-icon-btn" onClick={() => setFormOpen(false)} aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div>
+                <div className="neu-input-wrap">
+                  <input
+                    type="text"
+                    className="neu-input"
+                    placeholder="Full name *"
+                    value={form.name}
+                    onChange={(e) => {
+                      setForm((prev) => ({ ...prev, name: e.target.value }));
+                      setNameError(null);
+                      setDuplicateMatch(null);
+                    }}
+                  />
+                </div>
+                {nameError && <div style={{ color: 'var(--danger)', fontSize: '0.78rem', marginTop: 4 }}>{nameError}</div>}
+              </div>
+
+              <div>
+                <div className="neu-input-wrap">
+                  <Phone size={16} style={{ color: 'var(--water-primary)' }} />
+                  <input
+                    type="tel"
+                    className="neu-input"
+                    placeholder="Phone number (e.g. +88017...) *"
+                    value={form.phone}
+                    onChange={(e) => {
+                      setForm((prev) => ({ ...prev, phone: e.target.value }));
+                      setPhoneError(null);
+                      setDuplicateMatch(null);
+                    }}
+                  />
+                </div>
+                {phoneError && <div style={{ color: 'var(--danger)', fontSize: '0.78rem', marginTop: 4 }}>{phoneError}</div>}
+              </div>
+
+              <div className="neu-input-wrap">
+                <Mail size={16} style={{ color: 'var(--water-primary)' }} />
+                <input
+                  type="email"
+                  className="neu-input"
+                  placeholder="Email (optional)"
+                  value={form.email}
+                  onChange={(e) => setForm((prev) => ({ ...prev, email: e.target.value }))}
+                />
+              </div>
+
+              <div className="neu-input-wrap">
+                <MapPin size={16} style={{ color: 'var(--water-primary)' }} />
+                <input
+                  type="text"
+                  className="neu-input"
+                  placeholder="Address (optional)"
+                  value={form.address}
+                  onChange={(e) => setForm((prev) => ({ ...prev, address: e.target.value }))}
+                />
+              </div>
+
+              <div className="neu-input-wrap" style={{ alignItems: 'flex-start' }}>
+                <StickyNote size={16} style={{ color: 'var(--water-primary)', marginTop: 12 }} />
+                <textarea
+                  className="neu-input"
+                  rows={2}
+                  placeholder="Note (optional)"
+                  value={form.note}
+                  onChange={(e) => setForm((prev) => ({ ...prev, note: e.target.value }))}
+                  style={{ resize: 'vertical' }}
+                />
+              </div>
+
+              {duplicateMatch && (
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: 10,
+                    padding: 12,
+                    borderRadius: 14,
+                    background: 'rgba(217, 130, 43, 0.16)',
+                    border: '1px solid rgba(217, 130, 43, 0.45)',
+                  }}
+                >
+                  <AlertTriangle size={18} style={{ color: 'var(--warning)', flexShrink: 0, marginTop: 2 }} />
+                  <div style={{ fontSize: '0.84rem' }}>
+                    <div style={{ fontWeight: 700, color: 'var(--warning)' }}>Duplicate phone number</div>
+                    <div>
+                      <strong>{duplicateMatch.name}</strong> ({duplicateMatch.phone}) already uses this number.
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 4 }}>
+                <button
+                  type="button"
+                  className={`neu-icon-btn${form.isFavorite ? ' active' : ''}`}
+                  onClick={() => setForm((prev) => ({ ...prev, isFavorite: !prev.isFavorite }))}
+                  aria-label="Toggle favorite"
+                  title="Mark as favorite"
+                >
+                  <Star
+                    size={18}
+                    fill={form.isFavorite ? '#f59e0b' : 'none'}
+                    color={form.isFavorite ? '#f59e0b' : 'currentColor'}
+                  />
+                </button>
+                <button type="button" className="neu-btn" style={{ flex: 1 }} onClick={() => setFormOpen(false)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="neu-btn neu-btn-accent"
+                  style={{ flex: 1 }}
+                  onClick={() => handleSave(Boolean(duplicateMatch))}
+                >
+                  {duplicateMatch ? 'Save anyway' : 'Save'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmDelete && (
+        <div className="modal-backdrop" onClick={() => setConfirmDelete(null)}>
+          <div className="modal-card" style={{ maxWidth: 380 }} onClick={(e) => e.stopPropagation()}>
+            <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem', fontWeight: 700 }}>Delete contact?</h2>
+            <p style={{ margin: '0 0 18px', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+              Remove <strong>{confirmDelete.name}</strong> from your saved contacts?
+            </p>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button type="button" className="neu-btn" style={{ flex: 1 }} onClick={() => setConfirmDelete(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="neu-btn neu-btn-danger"
+                style={{ flex: 1 }}
+                onClick={handleConfirmDelete}
+              >
+                <Trash2 size={15} />
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+};

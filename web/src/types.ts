@@ -1,6 +1,6 @@
 export type ThemeMode = 'light' | 'dark';
 
-export type NavSection = 'my-folders' | 'all-groups' | 'saved' | 'favorites' | 'search';
+export type NavSection = 'my-folders' | 'all-groups' | 'saved' | 'favorites' | 'contacts' | 'search';
 
 export type FileCategory = 'all' | 'images' | 'videos' | 'audio' | 'docs' | 'other';
 
@@ -185,5 +185,18 @@ export interface FolderUploadSummary {
   totalBytesUploaded: number;
   createdGroups: string[];
   issues: Array<{ relativePath: string; status: 'failed' | 'skipped'; reason: string }>;
+}
+
+export interface ContactItem {
+  id: string;
+  name: string;
+  phone: string;
+  normalizedPhone: string;
+  email: string;
+  address: string;
+  note: string;
+  isFavorite: boolean;
+  createdAt: number;
+  updatedAt: number;
 }
 
