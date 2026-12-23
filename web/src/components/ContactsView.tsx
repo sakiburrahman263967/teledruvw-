@@ -141,6 +141,7 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [syncMeta, setSyncMeta] = useState<ContactsSyncMeta | null>(() => loadContactsSyncMeta(userId));
   const [lastAutoAdded, setLastAutoAdded] = useState(0);
+  const [hiddenPhoneCount, setHiddenPhoneCount] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const contactsRef = useRef<ContactItem[]>(contacts);
@@ -195,6 +196,12 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
       }
 
       // 2. Automatically check & restore from Telegram Saved Messages backup
+      let workingList: ContactItem[] = contactsRef.current.length > 0 ? contactsRef.current : localList;
+      let totalAdded = 0;
+      let syncedSourceLabel: string | null = null;
+      let backupMessageId = 0;
+      let backupErr: string | null = null;
+
       try {
         const backup = await telegramService.findLatestContactsBackup(userId);
         if (seq !== syncSeqRef.current) return;
@@ -206,49 +213,90 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
             if (seq !== syncSeqRef.current) return;
             const parsed = parseVCard(text);
             if (parsed.length > 0) {
-              const base = contactsRef.current.length > 0 ? contactsRef.current : localList;
-              const merged = mergeIntoList(base, parsed);
-              contactsRef.current = merged.next;
-              onChangeContacts(merged.next);
-              if (merged.added > 0 || base.length > 0) {
-                saveContacts(userId, merged.next);
-              }
-
-              const meta: ContactsSyncMeta = {
-                syncedAt: Date.now(),
-                fileName: backup.name,
-                backupMessageId: backup.messageId,
-              };
-              saveContactsSyncMeta(userId, meta);
-              setSyncMeta(meta);
-              setLastAutoAdded(merged.added);
-
-              if (merged.added > 0) {
-                onToast(
-                  'success',
-                  `Synced ${merged.added} ${merged.added === 1 ? 'contact' : 'contacts'} from Telegram backup`,
-                );
-              } else if (isManualRetry) {
-                onToast('info', 'Contacts are already up to date with Telegram backup.');
+              const merged = mergeIntoList(workingList, parsed);
+              workingList = merged.next;
+              totalAdded += merged.added;
+              syncedSourceLabel = backup.name;
+              backupMessageId = backup.messageId;
+              contactsRef.current = workingList;
+              onChangeContacts(workingList);
+              if (merged.added > 0 || workingList.length > 0) {
+                saveContacts(userId, workingList);
               }
             }
           } finally {
             URL.revokeObjectURL(url);
           }
-        } else if (isManualRetry) {
-          onToast('info', 'No contacts backup (.vcf) found in Saved Messages.');
         }
       } catch (err) {
         if (seq !== syncSeqRef.current) return;
-        const msg = formatTelegramError(err);
-        setLoadError(`Could not sync contacts from Telegram: ${msg}`);
-        if (isManualRetry) {
-          onToast('error', `Sync failed: ${msg}`);
+        backupErr = formatTelegramError(err);
+      }
+
+      // 3. Automatically sync real Telegram account contacts (contacts.GetContacts)
+      let tgContactsErr: string | null = null;
+      let tgFoundAny = false;
+      try {
+        const tgResult = await telegramService.getTelegramContacts();
+        if (seq !== syncSeqRef.current) return;
+        setHiddenPhoneCount(tgResult.skippedHiddenPhone);
+
+        if (tgResult.contacts.length > 0) {
+          tgFoundAny = true;
+          const merged = mergeIntoList(workingList, tgResult.contacts);
+          workingList = merged.next;
+          totalAdded += merged.added;
+          if (!syncedSourceLabel) {
+            syncedSourceLabel = 'Telegram Contacts';
+          }
+          contactsRef.current = workingList;
+          onChangeContacts(workingList);
+          if (merged.added > 0 || workingList.length > 0) {
+            saveContacts(userId, workingList);
+          }
         }
-      } finally {
-        if (seq === syncSeqRef.current) {
-          setIsLoading(false);
-        }
+      } catch (err) {
+        if (seq !== syncSeqRef.current) return;
+        tgContactsErr = formatTelegramError(err);
+      }
+
+      if (syncedSourceLabel || tgFoundAny) {
+        const meta: ContactsSyncMeta = {
+          syncedAt: Date.now(),
+          fileName: syncedSourceLabel || 'Telegram Contacts',
+          backupMessageId,
+        };
+        saveContactsSyncMeta(userId, meta);
+        setSyncMeta(meta);
+        setLastAutoAdded(totalAdded);
+      }
+
+      if (totalAdded > 0) {
+        onToast(
+          'success',
+          `Synced ${totalAdded} ${totalAdded === 1 ? 'contact' : 'contacts'} from Telegram`,
+        );
+      } else if (isManualRetry && !backupErr && !tgContactsErr) {
+        onToast(
+          'info',
+          workingList.length > 0
+            ? 'Contacts are already up to date with Telegram.'
+            : 'No Telegram contacts with visible phone numbers or Saved Messages backup found.',
+        );
+      }
+
+      if (backupErr && tgContactsErr) {
+        const msg = `Could not sync contacts from Telegram: ${tgContactsErr}`;
+        setLoadError(msg);
+        if (isManualRetry) onToast('error', msg);
+      } else if (backupErr && isManualRetry) {
+        onToast('info', `Telegram backup check skipped: ${backupErr}`);
+      } else if (tgContactsErr && isManualRetry) {
+        onToast('info', `Telegram contacts check skipped: ${tgContactsErr}`);
+      }
+
+      if (seq === syncSeqRef.current) {
+        setIsLoading(false);
       }
     },
     [onChangeContacts, onToast, userId],
@@ -885,7 +933,7 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
               <Loader2 size={32} className="spin" style={{ color: 'var(--water-primary)' }} />
               <div style={{ fontWeight: 700, fontSize: '1.05rem' }}>Loading contacts…</div>
               <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', maxWidth: 340 }}>
-                Reading local storage and checking your Telegram Saved Messages backup.
+                Reading local storage, Telegram contacts, and Saved Messages backup.
               </div>
             </div>
           ) : showFullError ? (
@@ -932,7 +980,9 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
               <div style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', maxWidth: 360 }}>
                 {search.trim()
                   ? 'Try another name or phone number.'
-                  : 'Save contacts offline in your browser, import/export .vcf files, or back up straight to Telegram Saved Messages.'}
+                  : hiddenPhoneCount > 0
+                    ? `Telegram returned ${hiddenPhoneCount} ${hiddenPhoneCount === 1 ? 'contact' : 'contacts'}, but their phone numbers are hidden by Telegram privacy settings. You can still add contacts or import a .vcf file.`
+                    : 'Contacts sync automatically from your Telegram account and Saved Messages backup. You can also add contacts or import a .vcf file.'}
               </div>
               {!search.trim() && (
                 <div
@@ -947,6 +997,10 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
                   <button type="button" className="neu-btn neu-btn-accent" onClick={openAddForm}>
                     <UserPlus size={16} />
                     Add your first contact
+                  </button>
+                  <button type="button" className="neu-btn" onClick={() => void loadAndSyncContacts(true)}>
+                    <RefreshCw size={16} />
+                    Sync Telegram
                   </button>
                   <button type="button" className="neu-btn" onClick={() => fileInputRef.current?.click()}>
                     <Upload size={16} />

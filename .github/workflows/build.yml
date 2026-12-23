@@ -50,7 +50,7 @@ jobs:
       - name: Resolve release version
         id: version
         run: |
-          BASE_MIN=18
+          BASE_MIN=19
           RUN_NUM=${{ github.run_number }}
           if [ "$RUN_NUM" -lt "$BASE_MIN" ]; then
             VER_CODE="$BASE_MIN"
@@ -87,7 +87,7 @@ jobs:
             if [ -n "$CHANGES" ]; then
               echo "$CHANGES"
             else
-              echo "- Automatic Contacts loading & sync from local storage, Telegram Saved Messages backup, and phone contacts (Android)"
+              echo "- Automatic sync of Telegram account contacts (contacts.GetContacts / TDLib GetContacts) alongside local storage and Saved Messages backup"
               echo "- Loading spinner, error message with Retry, and Synced from Telegram indicator"
             fi
             echo ""

@@ -252,6 +252,18 @@ class ContactRepositoryImpl @Inject constructor(
             }
         }
 
+    override suspend fun syncFromTelegramContacts(accountId: Long): Result<ContactImportResult> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val parsed = tdLibManager.getTelegramContacts(accountId)
+                if (parsed.isEmpty()) {
+                    ContactImportResult(added = 0, skippedDuplicates = 0, invalidSkipped = 0)
+                } else {
+                    importParsedList(accountId, parsed)
+                }
+            }
+        }
+
     private suspend fun importParsedList(
         accountId: Long,
         parsed: List<ParsedContact>

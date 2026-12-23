@@ -135,41 +135,73 @@ class ContactsViewModel @Inject constructor(
                 }
 
             // 2. Automatically check & restore from Telegram Saved Messages backup
+            var totalAddedFromTelegram = 0
+            var foundTelegramSource = false
+            var telegramBackupErr: String? = null
             if (syncError == null) {
                 contactRepository.syncFromSavedMessages(accountId)
                     .onSuccess { res ->
                         if (res.foundBackup) {
+                            foundTelegramSource = true
+                            totalAddedFromTelegram += res.added
                             _uiState.update {
                                 it.copy(
                                     syncedFromTelegram = true,
-                                    lastSyncedAdded = res.added,
+                                    lastSyncedAdded = totalAddedFromTelegram,
                                     lastSyncedFileName = res.fileName
                                 )
                             }
-                            if (res.added > 0) {
-                                runCatching { contactRepository.getAllContacts(accountId) }.getOrNull()?.let { refreshed ->
-                                    rawContacts = refreshed
-                                    applyFilter(_uiState.value.searchQuery, refreshed)
-                                }
-                                emitMessage(
-                                    "Synced ${res.added} ${if (res.added == 1) "contact" else "contacts"} from Telegram backup"
-                                )
-                            } else if (isManualRetry) {
-                                emitMessage("Contacts are already up to date with Telegram backup")
-                            }
-                        } else if (isManualRetry) {
-                            emitMessage("No contacts backup (.vcf) found in Saved Messages")
                         }
                     }
                     .onFailure { err ->
-                        syncError = "Could not sync from Telegram: ${err.message ?: "Connection error"}"
-                        if (isManualRetry) {
-                            emitMessage(syncError.orEmpty())
+                        telegramBackupErr = err.message ?: "Saved Messages backup check failed"
+                    }
+
+                // 3. Automatically sync real Telegram account contacts (TdApi.GetContacts)
+                var telegramContactsErr: String? = null
+                contactRepository.syncFromTelegramContacts(accountId)
+                    .onSuccess { res ->
+                        if (res.added > 0 || res.skippedDuplicates > 0) {
+                            foundTelegramSource = true
+                            totalAddedFromTelegram += res.added
+                            _uiState.update {
+                                it.copy(
+                                    syncedFromTelegram = true,
+                                    lastSyncedAdded = totalAddedFromTelegram,
+                                    lastSyncedFileName = it.lastSyncedFileName ?: "Telegram Contacts"
+                                )
+                            }
                         }
                     }
+                    .onFailure { err ->
+                        telegramContactsErr = err.message ?: "Telegram contacts sync failed"
+                    }
+
+                if (totalAddedFromTelegram > 0) {
+                    runCatching { contactRepository.getAllContacts(accountId) }.getOrNull()?.let { refreshed ->
+                        rawContacts = refreshed
+                        applyFilter(_uiState.value.searchQuery, refreshed)
+                    }
+                    emitMessage(
+                        "Synced $totalAddedFromTelegram ${if (totalAddedFromTelegram == 1) "contact" else "contacts"} from Telegram"
+                    )
+                } else if (isManualRetry && telegramBackupErr == null && telegramContactsErr == null) {
+                    emitMessage(
+                        if (foundTelegramSource) {
+                            "Contacts are already up to date with Telegram"
+                        } else {
+                            "No Telegram contacts or Saved Messages backup found"
+                        }
+                    )
+                }
+
+                if (telegramBackupErr != null && telegramContactsErr != null) {
+                    syncError = "Could not sync from Telegram: $telegramContactsErr"
+                    if (isManualRetry) emitMessage(syncError.orEmpty())
+                }
             }
 
-            // 3. Automatically import phone contacts if READ_CONTACTS permission is already granted
+            // 4. Automatically import phone contacts if READ_CONTACTS permission is already granted
             if (hasReadContactsPermission) {
                 contactRepository.importFromPhone(accountId)
                     .onSuccess { res ->

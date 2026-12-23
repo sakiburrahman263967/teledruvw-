@@ -23,4 +23,5 @@ interface ContactRepository {
     suspend fun backupToSavedMessages(accountId: Long): Result<ContactBackupResult>
     suspend fun restoreFromSavedMessages(accountId: Long): Result<ContactImportResult>
     suspend fun syncFromSavedMessages(accountId: Long): Result<ContactRestoreResult>
+    suspend fun syncFromTelegramContacts(accountId: Long): Result<ContactImportResult>
 }

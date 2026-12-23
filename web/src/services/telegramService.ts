@@ -422,7 +422,7 @@ class TelegramService {
       baseLogger: new Logger(LogLevel.ERROR),
       deviceModel: 'Teledruvw Web',
       systemVersion: 'Browser',
-      appVersion: '1.0.18',
+      appVersion: '1.0.19',
     });
   }
 
@@ -856,6 +856,66 @@ class TelegramService {
       if (b.date !== a.date) return b.date - a.date;
       return b.messageId - a.messageId;
     })[0];
+  }
+
+  async getTelegramContacts(): Promise<{
+    contacts: Array<{
+      name: string;
+      phone: string;
+      email: string;
+      address: string;
+      note: string;
+      isFavorite?: boolean;
+    }>;
+    totalReturned: number;
+    skippedHiddenPhone: number;
+  }> {
+    const client = this.requireClient();
+    const result = await client.invoke(new Api.contacts.GetContacts({ hash: bigInt.zero }));
+    if (!(result instanceof Api.contacts.Contacts)) {
+      return { contacts: [], totalReturned: 0, skippedHiddenPhone: 0 };
+    }
+
+    const contacts: Array<{
+      name: string;
+      phone: string;
+      email: string;
+      address: string;
+      note: string;
+      isFavorite?: boolean;
+    }> = [];
+    let totalReturned = 0;
+    let skippedHiddenPhone = 0;
+
+    for (const userObj of result.users) {
+      if (!(userObj instanceof Api.User)) continue;
+      if (userObj.self || userObj.deleted || userObj.bot) continue;
+      totalReturned += 1;
+
+      const rawPhone = (userObj.phone ?? '').trim();
+      const digits = rawPhone.replace(/\D/g, '');
+      if (digits.length < 6) {
+        skippedHiddenPhone += 1;
+        continue;
+      }
+
+      const fullName = [userObj.firstName, userObj.lastName]
+        .filter((part): part is string => Boolean(part && part.trim()))
+        .join(' ')
+        .trim();
+      const username = (userObj.username ?? '').trim();
+      const phone = rawPhone.startsWith('+') ? rawPhone : `+${digits}`;
+
+      contacts.push({
+        name: fullName || (username ? `@${username}` : phone),
+        phone,
+        email: '',
+        address: '',
+        note: username ? `@${username}` : '',
+      });
+    }
+
+    return { contacts, totalReturned, skippedHiddenPhone };
   }
 
   async searchGlobal(query: string, limit = 60): Promise<CloudFileItem[]> {

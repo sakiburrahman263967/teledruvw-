@@ -125,6 +125,10 @@ class TdLibClientBridge @Inject constructor() {
 
     fun buildGetMe(): TdApi.GetMe = TdApi.GetMe()
 
+    fun buildGetContacts(): TdApi.GetContacts = TdApi.GetContacts()
+
+    fun buildGetUser(userId: Long): TdApi.GetUser = TdApi.GetUser(userId)
+
     fun buildLoadChats(limit: Int = 100): TdApi.LoadChats =
         TdApi.LoadChats(TdApi.ChatListMain(), limit)
 

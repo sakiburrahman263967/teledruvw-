@@ -829,6 +829,34 @@ class TdLibManager @Inject constructor(
             .maxWithOrNull(compareBy<TdMessage> { it.dateMillis }.thenBy { it.id })
     }
 
+    suspend fun getTelegramContacts(accountId: Long): List<com.example.domain.model.ParsedContact> {
+        val handle = ensureClient(accountId)
+            ?: throw IllegalStateException("Please sign in to Telegram first")
+        val usersObj = bridge.send(handle, bridge.buildGetContacts())
+        val userIds = usersObj.userIds ?: longArrayOf()
+        val results = mutableListOf<com.example.domain.model.ParsedContact>()
+        for (userId in userIds) {
+            if (userId == currentUserId && currentUserId > 0L) continue
+            val userObj = runCatching { bridge.send(handle, bridge.buildGetUser(userId)) }.getOrNull() ?: continue
+            val user = bridge.parseUser(userObj)
+            val rawPhone = user.phoneNumber.trim()
+            val digits = rawPhone.filter { it.isDigit() }
+            if (digits.length < 6) continue
+            val formattedPhone = if (rawPhone.startsWith("+")) rawPhone else "+$digits"
+            val name = user.fullName.trim()
+                .ifBlank { user.username?.let { "@$it" }.orEmpty() }
+                .ifBlank { formattedPhone }
+            results.add(
+                com.example.domain.model.ParsedContact(
+                    name = name,
+                    phone = formattedPhone,
+                    note = user.username?.takeIf { it.isNotBlank() }?.let { "@$it" }.orEmpty()
+                )
+            )
+        }
+        return results
+    }
+
     suspend fun downloadFileToLocalPath(
         accountId: Long,
         fileId: Int,

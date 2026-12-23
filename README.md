@@ -27,7 +27,7 @@ Get the latest APK from the **[Releases page](https://github.com/sakiburrahman26
 
 > 🌐 **No install?** Use Teledruvw right in your browser: **[teledruvw-web.vercel.app](https://teledruvw-web.vercel.app)**
 
-**Latest release — v1.0.18:** fixes **Contacts auto-loading & sync** on both **Web and Android**. On open, Contacts now automatically loads from local storage, checks and restores your **Telegram Saved Messages** `.vcf` backup, and imports phone contacts on Android (after permission), with a **"Synced from Telegram"** indicator, loading spinner, error banner with **Retry**, and favorite-star preservation in `.vcf` backups.
+**Latest release — v1.0.19:** **Contacts** now also automatically syncs your real **Telegram account contacts** (`contacts.GetContacts` on Web / `TdApi.GetContacts` on Android) alongside local storage, your **Saved Messages** `.vcf` backup, and phone contacts on Android (after permission), even if you have never created a `.vcf` backup yet.
 
 ---
 
@@ -279,6 +279,7 @@ In your own Telegram account, inside the group, channel or Saved Messages you ch
 - [x] 🎵 Built-in audio player + in-app update checker (v1.0.16)
 - [x] 📇 Contacts manager with `.vcf` import/export & Telegram Saved Messages backup/restore (v1.0.17)
 - [x] 🔄 Automatic Contacts loading/sync, `Synced from Telegram` indicator, loading & error retry states (v1.0.18)
+- [x] 👥 Direct sync from Telegram account contacts API on Web & Android (v1.0.19)
 - [ ] 🔎 Global search across all folders (Android)
 - [ ] 📤 Share links and multi-file share sheet
 
