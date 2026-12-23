@@ -216,6 +216,8 @@ function extensionFromMime(mime: string): string {
     'application/pdf': 'pdf',
     'application/zip': 'zip',
     'text/plain': 'txt',
+    'text/vcard': 'vcf',
+    'text/x-vcard': 'vcf',
   };
   return map[mime.toLowerCase()] ?? '';
 }
@@ -420,7 +422,7 @@ class TelegramService {
       baseLogger: new Logger(LogLevel.ERROR),
       deviceModel: 'Teledruvw Web',
       systemVersion: 'Browser',
-      appVersion: '1.0.17',
+      appVersion: '1.0.18',
     });
   }
 
@@ -798,6 +800,62 @@ class TelegramService {
 
     const hasMore = list.length >= batchLimit && minId > 1;
     return { items, hasMore, nextOffsetId: minId };
+  }
+
+  async findLatestContactsBackup(savedChatId: string): Promise<CloudFileItem | null> {
+    const isBackupCandidate = (item: CloudFileItem): boolean => {
+      const name = item.name.toLowerCase();
+      const mime = item.mimeType.toLowerCase();
+      const caption = item.caption.toLowerCase();
+      return (
+        name.endsWith('.vcf') ||
+        mime.includes('vcard') ||
+        name.includes('teledruvw_contacts') ||
+        caption.includes('teledruvw contacts backup')
+      );
+    };
+
+    const byKey = new Map<string, CloudFileItem>();
+    const collect = (items: CloudFileItem[]) => {
+      for (const item of items) {
+        if (isBackupCandidate(item)) {
+          byKey.set(item.key, item);
+        }
+      }
+    };
+
+    // 1. Scan recent documents without search filter (avoids underscore tokenization issues)
+    const recentDocs = await this.getMessages(savedChatId, 'Saved Messages', {
+      limit: 100,
+      category: 'docs',
+    });
+    collect(recentDocs.items);
+
+    // 2. Also search by backup prefix in case it is older than the latest 100 docs
+    if (byKey.size === 0) {
+      const searchedDocs = await this.getMessages(savedChatId, 'Saved Messages', {
+        limit: 40,
+        category: 'docs',
+        search: 'teledruvw_contacts',
+      });
+      collect(searchedDocs.items);
+    }
+
+    // 3. Broad fallback search without document filter
+    if (byKey.size === 0) {
+      const broad = await this.getMessages(savedChatId, 'Saved Messages', {
+        limit: 40,
+        search: 'teledruvw_contacts',
+      });
+      collect(broad.items);
+    }
+
+    if (byKey.size === 0) return null;
+
+    return [...byKey.values()].sort((a, b) => {
+      if (b.date !== a.date) return b.date - a.date;
+      return b.messageId - a.messageId;
+    })[0];
   }
 
   async searchGlobal(query: string, limit = 60): Promise<CloudFileItem[]> {

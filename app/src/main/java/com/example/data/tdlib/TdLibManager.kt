@@ -784,6 +784,36 @@ class TdLibManager @Inject constructor(
         val handle = ensureClient(accountId)
             ?: throw IllegalStateException("Please sign in to Telegram first")
         val savedChatId = getSavedMessagesChatId(accountId)
+        runCatching { bridge.send(handle, bridge.buildOpenChat(savedChatId)) }
+
+        fun isContactsBackup(msg: TdMessage): Boolean {
+            val name = msg.file?.name.orEmpty().lowercase()
+            val mime = msg.file?.mime.orEmpty().lowercase()
+            return name.endsWith(".vcf") ||
+                mime.contains("vcard") ||
+                name.contains("teledruvw_contacts")
+        }
+
+        // 1. Scan recent 100 documents without search filter (avoids underscore tokenization misses)
+        val allDocs = runCatching {
+            bridge.send(
+                handle,
+                bridge.buildSearchChatMessages(
+                    chatId = savedChatId,
+                    query = "",
+                    fromMessageId = 0L,
+                    limit = 100,
+                    filter = TdApi.SearchMessagesFilterDocument()
+                )
+            )
+        }.getOrNull()
+        val recentMatches = allDocs?.let { bridge.parseFoundMessages(it) }
+            .orEmpty()
+            .filter(::isContactsBackup)
+            .sortedWith(compareByDescending<TdMessage> { it.dateMillis }.thenByDescending { it.id })
+        if (recentMatches.isNotEmpty()) return recentMatches.first()
+
+        // 2. Fallback: targeted search query for older backups beyond the latest 100 docs
         val found = bridge.send(
             handle,
             bridge.buildSearchChatMessages(
@@ -794,32 +824,9 @@ class TdLibManager @Inject constructor(
                 filter = TdApi.SearchMessagesFilterDocument()
             )
         )
-        val candidates = bridge.parseFoundMessages(found)
-            .filter { msg ->
-                val name = msg.file?.name.orEmpty().lowercase()
-                name.endsWith(".vcf") || name.contains("teledruvw_contacts")
-            }
-            .sortedByDescending { it.dateMillis }
-        if (candidates.isNotEmpty()) return candidates.first()
-
-        // Fallback: scan recent documents for any .vcf file
-        val allDocs = bridge.send(
-            handle,
-            bridge.buildSearchChatMessages(
-                chatId = savedChatId,
-                query = "",
-                fromMessageId = 0L,
-                limit = 50,
-                filter = TdApi.SearchMessagesFilterDocument()
-            )
-        )
-        return bridge.parseFoundMessages(allDocs)
-            .filter { msg ->
-                val name = msg.file?.name.orEmpty().lowercase()
-                val mime = msg.file?.mime.orEmpty().lowercase()
-                name.endsWith(".vcf") || mime.contains("vcard")
-            }
-            .maxByOrNull { it.dateMillis }
+        return bridge.parseFoundMessages(found)
+            .filter(::isContactsBackup)
+            .maxWithOrNull(compareBy<TdMessage> { it.dateMillis }.thenBy { it.id })
     }
 
     suspend fun downloadFileToLocalPath(

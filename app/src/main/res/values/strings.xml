@@ -112,4 +112,9 @@
     <string name="contacts_cd_more">Contacts options</string>
     <string name="contacts_cd_star">Toggle favorite</string>
     <string name="contacts_cd_back">Back to contacts list</string>
+    <string name="contacts_cd_sync">Sync contacts</string>
+    <string name="contacts_loading_title">Loading contacts…</string>
+    <string name="contacts_loading_subtitle">Checking local storage and Telegram Saved Messages backup.</string>
+    <string name="contacts_synced_from_telegram">Synced from Telegram</string>
+    <string name="contacts_sync_error_title">Could not load contacts</string>
 </resources>

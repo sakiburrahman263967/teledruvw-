@@ -10,6 +10,7 @@ import com.example.data.tdlib.TdLibManager
 import com.example.domain.model.Contact
 import com.example.domain.model.ContactBackupResult
 import com.example.domain.model.ContactImportResult
+import com.example.domain.model.ContactRestoreResult
 import com.example.domain.model.ParsedContact
 import com.example.domain.repository.ContactRepository
 import com.example.util.VCardHelper
@@ -205,10 +206,28 @@ class ContactRepositoryImpl @Inject constructor(
     override suspend fun restoreFromSavedMessages(accountId: Long): Result<ContactImportResult> =
         withContext(Dispatchers.IO) {
             runCatching {
+                val res = syncFromSavedMessages(accountId).getOrThrow()
+                if (!res.foundBackup) {
+                    error("No Teledruvw contacts backup (.vcf) found in Saved Messages")
+                }
+                if (res.added == 0 && res.skippedDuplicates == 0 && res.invalidSkipped == 0) {
+                    error("The backup file in Saved Messages contains no valid contacts")
+                }
+                ContactImportResult(
+                    added = res.added,
+                    skippedDuplicates = res.skippedDuplicates,
+                    invalidSkipped = res.invalidSkipped
+                )
+            }
+        }
+
+    override suspend fun syncFromSavedMessages(accountId: Long): Result<ContactRestoreResult> =
+        withContext(Dispatchers.IO) {
+            runCatching {
                 val backupMsg = tdLibManager.findLatestContactsBackup(accountId)
-                    ?: error("No Teledruvw contacts backup (.vcf) found in Saved Messages")
+                    ?: return@runCatching ContactRestoreResult(foundBackup = false)
                 val file = backupMsg.file
-                    ?: error("Backup message does not contain a downloadable file")
+                    ?: return@runCatching ContactRestoreResult(foundBackup = false)
                 val localPath = if (file.isDownloaded && !file.localPath.isNullOrBlank() && File(file.localPath).exists()) {
                     file.localPath
                 } else {
@@ -217,9 +236,19 @@ class ContactRepositoryImpl @Inject constructor(
                 val content = File(localPath).readText(Charsets.UTF_8)
                 val parsed = VCardHelper.parseVCard(content)
                 if (parsed.isEmpty()) {
-                    error("The backup file in Saved Messages contains no valid contacts")
+                    return@runCatching ContactRestoreResult(
+                        foundBackup = true,
+                        fileName = file.name.ifBlank { VCardHelper.BACKUP_FILE_NAME }
+                    )
                 }
-                importParsedList(accountId, parsed)
+                val imported = importParsedList(accountId, parsed)
+                ContactRestoreResult(
+                    foundBackup = true,
+                    fileName = file.name.ifBlank { VCardHelper.BACKUP_FILE_NAME },
+                    added = imported.added,
+                    skippedDuplicates = imported.skippedDuplicates,
+                    invalidSkipped = imported.invalidSkipped
+                )
             }
         }
 
@@ -256,7 +285,7 @@ class ContactRepositoryImpl @Inject constructor(
                     email = item.email.trim(),
                     address = item.address.trim(),
                     note = item.note.trim(),
-                    isFavorite = false,
+                    isFavorite = item.isFavorite,
                     createdAt = now,
                     updatedAt = now
                 )

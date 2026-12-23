@@ -244,12 +244,21 @@ export const App: React.FC = () => {
     [loadDialogs, navigateSection, pushToast],
   );
 
+  const userRef = useRef<TelegramUserInfo | null>(null);
+  userRef.current = user;
+
   const handleContactsChange = useCallback(
-    (next: ContactItem[]) => {
-      setContacts(next);
-      if (user) saveContacts(user.id, next);
+    (updater: ContactItem[] | ((prev: ContactItem[]) => ContactItem[])) => {
+      const currentUser = userRef.current;
+      setContacts((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        if (currentUser) {
+          saveContacts(currentUser.id, next);
+        }
+        return next;
+      });
     },
-    [user],
+    [],
   );
 
   const handleLogout = useCallback(async () => {

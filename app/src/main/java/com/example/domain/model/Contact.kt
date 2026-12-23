@@ -23,13 +23,22 @@ data class ParsedContact(
     val phone: String,
     val email: String = "",
     val address: String = "",
-    val note: String = ""
+    val note: String = "",
+    val isFavorite: Boolean = false
 )
 
 data class ContactImportResult(
     val added: Int,
     val skippedDuplicates: Int,
     val invalidSkipped: Int
+)
+
+data class ContactRestoreResult(
+    val foundBackup: Boolean,
+    val fileName: String? = null,
+    val added: Int = 0,
+    val skippedDuplicates: Int = 0,
+    val invalidSkipped: Int = 0
 )
 
 data class ContactBackupResult(

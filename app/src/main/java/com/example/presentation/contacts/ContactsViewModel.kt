@@ -44,7 +44,13 @@ data class ContactsUiState(
     val formState: ContactFormState? = null,
     val pendingDeleteContact: Contact? = null,
     val isBusy: Boolean = false,
-    val busyMessage: String? = null
+    val busyMessage: String? = null,
+    val isInitialLoading: Boolean = true,
+    val isSyncing: Boolean = false,
+    val loadError: String? = null,
+    val syncedFromTelegram: Boolean = false,
+    val lastSyncedAdded: Int = 0,
+    val lastSyncedFileName: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -61,6 +67,7 @@ class ContactsViewModel @Inject constructor(
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private var rawContacts: List<Contact> = emptyList()
+    private var lastSyncedAccountId: Long = -1L
 
     init {
         viewModelScope.launch {
@@ -73,8 +80,137 @@ class ContactsViewModel @Inject constructor(
                 .collect { contacts ->
                     rawContacts = contacts
                     applyFilter(_uiState.value.searchQuery, contacts)
+                    if (contacts.isNotEmpty() && _uiState.value.isInitialLoading) {
+                        _uiState.update { it.copy(isInitialLoading = false) }
+                    }
                 }
         }
+    }
+
+    fun onScreenOpened(hasReadContactsPermission: Boolean) {
+        val currentAcc = _uiState.value.accountId
+        if (currentAcc > 0L && currentAcc == lastSyncedAccountId) return
+        syncAllSources(hasReadContactsPermission = hasReadContactsPermission, isManualRetry = false)
+    }
+
+    fun retryLoadAndSync(hasReadContactsPermission: Boolean) {
+        syncAllSources(hasReadContactsPermission = hasReadContactsPermission, isManualRetry = true)
+    }
+
+    private fun syncAllSources(hasReadContactsPermission: Boolean, isManualRetry: Boolean) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isInitialLoading = it.allContacts.isEmpty(),
+                    isSyncing = true,
+                    loadError = null
+                )
+            }
+
+            val accountId = _uiState.value.accountId.takeIf { it > 0L }
+                ?: runCatching { accountRepository.observeCurrentAccount().firstOrNullId() }.getOrDefault(0L)
+
+            if (accountId <= 0L) {
+                _uiState.update {
+                    it.copy(
+                        isInitialLoading = false,
+                        isSyncing = false,
+                        loadError = "No active Telegram account. Please sign in to load contacts."
+                    )
+                }
+                return@launch
+            }
+
+            lastSyncedAccountId = accountId
+            var syncError: String? = null
+
+            // 1. Ensure local contacts are loaded immediately from Room
+            runCatching { contactRepository.getAllContacts(accountId) }
+                .onSuccess { localList ->
+                    rawContacts = localList
+                    applyFilter(_uiState.value.searchQuery, localList)
+                }
+                .onFailure { err ->
+                    syncError = err.message ?: "Failed to read local contacts."
+                }
+
+            // 2. Automatically check & restore from Telegram Saved Messages backup
+            if (syncError == null) {
+                contactRepository.syncFromSavedMessages(accountId)
+                    .onSuccess { res ->
+                        if (res.foundBackup) {
+                            _uiState.update {
+                                it.copy(
+                                    syncedFromTelegram = true,
+                                    lastSyncedAdded = res.added,
+                                    lastSyncedFileName = res.fileName
+                                )
+                            }
+                            if (res.added > 0) {
+                                runCatching { contactRepository.getAllContacts(accountId) }.getOrNull()?.let { refreshed ->
+                                    rawContacts = refreshed
+                                    applyFilter(_uiState.value.searchQuery, refreshed)
+                                }
+                                emitMessage(
+                                    "Synced ${res.added} ${if (res.added == 1) "contact" else "contacts"} from Telegram backup"
+                                )
+                            } else if (isManualRetry) {
+                                emitMessage("Contacts are already up to date with Telegram backup")
+                            }
+                        } else if (isManualRetry) {
+                            emitMessage("No contacts backup (.vcf) found in Saved Messages")
+                        }
+                    }
+                    .onFailure { err ->
+                        syncError = "Could not sync from Telegram: ${err.message ?: "Connection error"}"
+                        if (isManualRetry) {
+                            emitMessage(syncError.orEmpty())
+                        }
+                    }
+            }
+
+            // 3. Automatically import phone contacts if READ_CONTACTS permission is already granted
+            if (hasReadContactsPermission) {
+                contactRepository.importFromPhone(accountId)
+                    .onSuccess { res ->
+                        if (res.added > 0) {
+                            runCatching { contactRepository.getAllContacts(accountId) }.getOrNull()?.let { refreshed ->
+                                rawContacts = refreshed
+                                applyFilter(_uiState.value.searchQuery, refreshed)
+                            }
+                            emitMessage("Imported ${res.added} phone ${if (res.added == 1) "contact" else "contacts"}")
+                        }
+                    }
+                    .onFailure { err ->
+                        if (syncError == null && isManualRetry) {
+                            syncError = err.message ?: "Failed to read device contacts"
+                        }
+                    }
+            }
+
+            _uiState.update {
+                it.copy(
+                    isInitialLoading = false,
+                    isSyncing = false,
+                    loadError = syncError
+                )
+            }
+        }
+    }
+
+    private suspend fun kotlinx.coroutines.flow.Flow<com.example.domain.model.Account?>.firstOrNullId(): Long {
+        var found = 0L
+        runCatching {
+            kotlinx.coroutines.withTimeoutOrNull(2500L) {
+                collect { acc ->
+                    if (acc != null && acc.id > 0L) {
+                        found = acc.id
+                        throw kotlinx.coroutines.CancellationException("Account resolved")
+                    }
+                }
+            }
+        }
+        return found
     }
 
     fun onSearchQueryChange(query: String) {
@@ -325,12 +461,30 @@ class ContactsViewModel @Inject constructor(
         val accountId = _uiState.value.accountId
         if (accountId <= 0L) return
         runBusy("Restoring from Saved Messages…") {
-            contactRepository.restoreFromSavedMessages(accountId)
+            contactRepository.syncFromSavedMessages(accountId)
                 .onSuccess { res ->
+                    if (!res.foundBackup) {
+                        emitMessage("No Teledruvw contacts backup (.vcf) found in Saved Messages")
+                        return@onSuccess
+                    }
+                    _uiState.update {
+                        it.copy(
+                            syncedFromTelegram = true,
+                            lastSyncedAdded = res.added,
+                            lastSyncedFileName = res.fileName,
+                            loadError = null
+                        )
+                    }
+                    runCatching { contactRepository.getAllContacts(accountId) }.getOrNull()?.let { refreshed ->
+                        rawContacts = refreshed
+                        applyFilter(_uiState.value.searchQuery, refreshed)
+                    }
                     emitMessage(formatImportSummary("Restore", res.added, res.skippedDuplicates, res.invalidSkipped))
                 }
                 .onFailure { err ->
-                    emitMessage(err.message ?: "Telegram restore failed")
+                    val msg = err.message ?: "Telegram restore failed"
+                    _uiState.update { it.copy(loadError = msg) }
+                    emitMessage(msg)
                 }
         }
     }

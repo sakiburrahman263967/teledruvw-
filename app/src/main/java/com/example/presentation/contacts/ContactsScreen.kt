@@ -24,12 +24,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.UploadFile
@@ -119,6 +122,21 @@ fun ContactsScreen(
         }
     }
 
+    val hasReadContactsPermission = remember(context) {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    LaunchedEffect(state.accountId) {
+        val grantedNow = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        viewModel.onScreenOpened(hasReadContactsPermission = grantedNow || hasReadContactsPermission)
+    }
+
     val triggerPhoneImport: () -> Unit = {
         val granted = ContextCompat.checkSelfPermission(
             context,
@@ -129,6 +147,14 @@ fun ContactsScreen(
         } else {
             contactsPermLauncher.launch(Manifest.permission.READ_CONTACTS)
         }
+    }
+
+    val triggerSyncRetry: () -> Unit = {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        viewModel.retryLoadAndSync(hasReadContactsPermission = granted)
     }
 
     WaterBackground {
@@ -158,9 +184,47 @@ fun ContactsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (state.syncedFromTelegram) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(neu.waterPrimary.copy(alpha = 0.14f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .testTag("contacts_synced_badge"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = neu.waterPrimary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = buildString {
+                                        append(stringResource(R.string.contacts_synced_from_telegram))
+                                        if (state.lastSyncedAdded > 0) {
+                                            append(" (+${state.lastSyncedAdded})")
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = neu.waterPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NeumorphicIconButton(
+                            icon = Icons.Filled.Refresh,
+                            contentDescription = stringResource(R.string.contacts_cd_sync),
+                            onClick = triggerSyncRetry,
+                            modifier = Modifier.testTag("contacts_sync_button")
+                        )
                         NeumorphicIconButton(
                             icon = Icons.Filled.PersonAdd,
                             contentDescription = stringResource(R.string.contacts_cd_add),
@@ -235,7 +299,9 @@ fun ContactsScreen(
                     modifier = Modifier.testTag("contacts_search_input")
                 )
 
-                if (state.isBusy && state.busyMessage != null) {
+                val hasAnyResult = state.favoriteContacts.isNotEmpty() || state.regularContacts.isNotEmpty()
+
+                if ((state.isBusy && state.busyMessage != null) || (state.isSyncing && hasAnyResult)) {
                     Spacer(modifier = Modifier.height(10.dp))
                     NeumorphicCard(
                         cornerRadius = 14.dp,
@@ -251,29 +317,76 @@ fun ContactsScreen(
                                 color = neu.waterPrimary
                             )
                             Text(
-                                text = state.busyMessage.orEmpty(),
+                                text = state.busyMessage ?: "Syncing contacts from Telegram backup…",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
                     }
                 }
 
+                if (state.loadError != null && hasAnyResult) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    NeumorphicCard(
+                        cornerRadius = 14.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.testTag("contacts_error_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = state.loadError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            NeumorphicButton(
+                                onClick = triggerSyncRetry,
+                                accent = false,
+                                modifier = Modifier.testTag("contacts_banner_retry_button")
+                            ) {
+                                Text(stringResource(R.string.common_retry))
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(12.dp))
 
-                val hasAnyResult = state.favoriteContacts.isNotEmpty() || state.regularContacts.isNotEmpty()
-                if (!hasAnyResult) {
-                    EmptyContactsState(
-                        isSearching = state.searchQuery.isNotBlank(),
-                        onAddFirst = viewModel::openAddForm,
-                        onImportPhone = triggerPhoneImport,
-                        onRestoreTelegram = viewModel::restoreFromTelegram
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .testTag("contacts_list"),
+                when {
+                    (state.isInitialLoading || state.isSyncing) && !hasAnyResult -> {
+                        ContactsLoadingState()
+                    }
+                    state.loadError != null && !hasAnyResult -> {
+                        ContactsErrorState(
+                            message = state.loadError.orEmpty(),
+                            onRetry = triggerSyncRetry
+                        )
+                    }
+                    !hasAnyResult -> {
+                        EmptyContactsState(
+                            isSearching = state.searchQuery.isNotBlank(),
+                            onAddFirst = viewModel::openAddForm,
+                            onImportPhone = triggerPhoneImport,
+                            onRestoreTelegram = viewModel::restoreFromTelegram
+                        )
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .testTag("contacts_list"),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(bottom = 96.dp)
                     ) {
@@ -311,6 +424,7 @@ fun ContactsScreen(
                                 )
                             }
                         }
+                    }
                     }
                 }
             }
@@ -563,6 +677,113 @@ private fun EmptyContactsState(
                             Text("Restore Backup", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContactsLoadingState() {
+    val neu = LocalNeumorphicColors.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 48.dp, bottom = 96.dp)
+            .testTag("contacts_loading_state"),
+        contentAlignment = Alignment.Center
+    ) {
+        NeumorphicCard(
+            cornerRadius = 24.dp,
+            contentPadding = PaddingValues(28.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(36.dp),
+                    strokeWidth = 3.dp,
+                    color = neu.waterPrimary
+                )
+                Text(
+                    text = stringResource(R.string.contacts_loading_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = stringResource(R.string.contacts_loading_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContactsErrorState(
+    message: String,
+    onRetry: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 48.dp, bottom = 96.dp)
+            .testTag("contacts_error_state"),
+        contentAlignment = Alignment.Center
+    ) {
+        NeumorphicCard(
+            cornerRadius = 24.dp,
+            contentPadding = PaddingValues(28.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(MaterialTheme.colorScheme.error.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.contacts_sync_error_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                NeumorphicButton(
+                    onClick = onRetry,
+                    accent = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("contacts_retry_button")
+                ) {
+                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.common_retry), color = Color.White)
                 }
             }
         }

@@ -1,14 +1,17 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  CheckCircle2,
   CloudDownload,
   CloudUpload,
   Download,
   Edit3,
+  Loader2,
   Mail,
   MapPin,
   MessageSquare,
   Phone,
+  RefreshCw,
   Search,
   Send,
   Star,
@@ -23,6 +26,13 @@ import type { ContactItem, ToastKind } from '../types';
 import { APP_VERSION } from '../constants';
 import { telegramService } from '../services/telegramService';
 import { formatTelegramError, getInitials } from '../utils/format';
+import {
+  loadContacts,
+  loadContactsSyncMeta,
+  saveContacts,
+  saveContactsSyncMeta,
+  type ContactsSyncMeta,
+} from '../utils/storage';
 import {
   buildTelegramUrl,
   buildWhatsAppUrl,
@@ -40,7 +50,7 @@ import {
 interface ContactsViewProps {
   userId: string;
   contacts: ContactItem[];
-  onChangeContacts: (next: ContactItem[]) => void;
+  onChangeContacts: (updater: ContactItem[] | ((prev: ContactItem[]) => ContactItem[])) => void;
   onToast: (kind: ToastKind, text: string) => void;
 }
 
@@ -68,6 +78,49 @@ function makeContactId(): string {
   return `ct_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function mergeIntoList(
+  prev: ContactItem[],
+  parsed: ParsedVCardContact[],
+): { next: ContactItem[]; added: number; duplicates: number; invalid: number } {
+  const existingNorms = prev.map((c) => c.normalizedPhone || normalizePhone(c.phone));
+  const toAdd: ContactItem[] = [];
+  let duplicates = 0;
+  let invalid = 0;
+  const now = Date.now();
+
+  for (const item of parsed) {
+    const norm = normalizePhone(item.phone);
+    if (norm.length < 6) {
+      invalid += 1;
+      continue;
+    }
+    if (existingNorms.some((existing) => isSamePhone(existing, norm))) {
+      duplicates += 1;
+      continue;
+    }
+    existingNorms.push(norm);
+    toAdd.push({
+      id: makeContactId(),
+      name: item.name.trim() || item.phone.trim(),
+      phone: item.phone.trim(),
+      normalizedPhone: norm,
+      email: item.email.trim(),
+      address: item.address.trim(),
+      note: item.note.trim(),
+      isFavorite: Boolean(item.isFavorite),
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  return {
+    next: toAdd.length > 0 ? [...toAdd, ...prev] : prev,
+    added: toAdd.length,
+    duplicates,
+    invalid,
+  };
+}
+
 export const ContactsView: React.FC<ContactsViewProps> = ({
   userId,
   contacts,
@@ -84,7 +137,129 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
   const [confirmDelete, setConfirmDelete] = useState<ContactItem | null>(null);
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
 
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [syncMeta, setSyncMeta] = useState<ContactsSyncMeta | null>(() => loadContactsSyncMeta(userId));
+  const [lastAutoAdded, setLastAutoAdded] = useState(0);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const contactsRef = useRef<ContactItem[]>(contacts);
+  contactsRef.current = contacts;
+  const syncSeqRef = useRef(0);
+
+  const applyUpdateWithFeedback = useCallback(
+    (updater: (prev: ContactItem[]) => ContactItem[]) => {
+      const next = updater(contactsRef.current);
+      contactsRef.current = next;
+      const savedOk = saveContacts(userId, next);
+      onChangeContacts(next);
+      if (!savedOk) {
+        onToast('error', 'Could not save contacts to browser storage (check storage quota/privacy settings).');
+      }
+      return next;
+    },
+    [onChangeContacts, onToast, userId],
+  );
+
+  const loadAndSyncContacts = useCallback(
+    async (isManualRetry = false) => {
+      const seq = ++syncSeqRef.current;
+      setIsLoading(true);
+      setLoadError(null);
+
+      // 1. Immediately load from localStorage so saved contacts appear reliably after reload
+      let localList: ContactItem[] = [];
+      try {
+        localList = loadContacts(userId);
+        if (localList.length > 0 || contactsRef.current.length === 0) {
+          onChangeContacts((prev) => {
+            if (prev.length === 0) return localList;
+            if (localList.length === 0) return prev;
+            const seenIds = new Set(prev.map((c) => c.id));
+            const seenNorms = prev.map((c) => c.normalizedPhone || normalizePhone(c.phone));
+            const extras = localList.filter(
+              (c) =>
+                !seenIds.has(c.id) &&
+                !seenNorms.some((n) => isSamePhone(n, c.normalizedPhone || normalizePhone(c.phone))),
+            );
+            return extras.length > 0 ? [...prev, ...extras] : prev;
+          });
+        }
+        setSyncMeta(loadContactsSyncMeta(userId));
+      } catch (err) {
+        if (seq === syncSeqRef.current) {
+          setLoadError(err instanceof Error ? err.message : 'Failed to read local contacts.');
+          setIsLoading(false);
+        }
+        return;
+      }
+
+      // 2. Automatically check & restore from Telegram Saved Messages backup
+      try {
+        const backup = await telegramService.findLatestContactsBackup(userId);
+        if (seq !== syncSeqRef.current) return;
+
+        if (backup) {
+          const { blob, url } = await telegramService.downloadFileBlob(backup);
+          try {
+            const text = await blob.text();
+            if (seq !== syncSeqRef.current) return;
+            const parsed = parseVCard(text);
+            if (parsed.length > 0) {
+              const base = contactsRef.current.length > 0 ? contactsRef.current : localList;
+              const merged = mergeIntoList(base, parsed);
+              contactsRef.current = merged.next;
+              onChangeContacts(merged.next);
+              if (merged.added > 0 || base.length > 0) {
+                saveContacts(userId, merged.next);
+              }
+
+              const meta: ContactsSyncMeta = {
+                syncedAt: Date.now(),
+                fileName: backup.name,
+                backupMessageId: backup.messageId,
+              };
+              saveContactsSyncMeta(userId, meta);
+              setSyncMeta(meta);
+              setLastAutoAdded(merged.added);
+
+              if (merged.added > 0) {
+                onToast(
+                  'success',
+                  `Synced ${merged.added} ${merged.added === 1 ? 'contact' : 'contacts'} from Telegram backup`,
+                );
+              } else if (isManualRetry) {
+                onToast('info', 'Contacts are already up to date with Telegram backup.');
+              }
+            }
+          } finally {
+            URL.revokeObjectURL(url);
+          }
+        } else if (isManualRetry) {
+          onToast('info', 'No contacts backup (.vcf) found in Saved Messages.');
+        }
+      } catch (err) {
+        if (seq !== syncSeqRef.current) return;
+        const msg = formatTelegramError(err);
+        setLoadError(`Could not sync contacts from Telegram: ${msg}`);
+        if (isManualRetry) {
+          onToast('error', `Sync failed: ${msg}`);
+        }
+      } finally {
+        if (seq === syncSeqRef.current) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [onChangeContacts, onToast, userId],
+  );
+
+  useEffect(() => {
+    void loadAndSyncContacts(false);
+    return () => {
+      syncSeqRef.current += 1;
+    };
+  }, [loadAndSyncContacts]);
 
   const { favorites, regular } = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -98,7 +273,9 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
             (qDigits.length > 0 && c.normalizedPhone.includes(qDigits)) ||
             c.email.toLowerCase().includes(q),
         );
-    const sorted = [...filtered].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+    const sorted = [...filtered].sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
+    );
     return {
       favorites: sorted.filter((c) => c.isFavorite),
       regular: sorted.filter((c) => !c.isFavorite),
@@ -163,22 +340,24 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
 
     const now = Date.now();
     if (form.id) {
-      const next = contacts.map((c) =>
-        c.id === form.id
-          ? {
-              ...c,
-              name: nameTrim,
-              phone: phoneTrim,
-              normalizedPhone: norm,
-              email: form.email.trim(),
-              address: form.address.trim(),
-              note: form.note.trim(),
-              isFavorite: form.isFavorite,
-              updatedAt: now,
-            }
-          : c,
+      const editingId = form.id;
+      applyUpdateWithFeedback((prev) =>
+        prev.map((c) =>
+          c.id === editingId
+            ? {
+                ...c,
+                name: nameTrim,
+                phone: phoneTrim,
+                normalizedPhone: norm,
+                email: form.email.trim(),
+                address: form.address.trim(),
+                note: form.note.trim(),
+                isFavorite: form.isFavorite,
+                updatedAt: now,
+              }
+            : c,
+        ),
       );
-      onChangeContacts(next);
       onToast('success', `Updated ${nameTrim}`);
     } else {
       const created: ContactItem = {
@@ -193,8 +372,9 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
         createdAt: now,
         updatedAt: now,
       };
-      onChangeContacts([created, ...contacts]);
+      applyUpdateWithFeedback((prev) => [created, ...prev]);
       setSelectedId(created.id);
+      setLoadError(null);
       onToast('success', `Added ${nameTrim}`);
     }
     setFormOpen(false);
@@ -202,59 +382,33 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
   };
 
   const handleToggleFavorite = (contact: ContactItem) => {
-    const next = contacts.map((c) =>
-      c.id === contact.id ? { ...c, isFavorite: !c.isFavorite, updatedAt: Date.now() } : c,
+    applyUpdateWithFeedback((prev) =>
+      prev.map((c) =>
+        c.id === contact.id ? { ...c, isFavorite: !c.isFavorite, updatedAt: Date.now() } : c,
+      ),
     );
-    onChangeContacts(next);
   };
 
   const handleConfirmDelete = () => {
     if (!confirmDelete) return;
-    const next = contacts.filter((c) => c.id !== confirmDelete.id);
-    onChangeContacts(next);
-    if (selectedId === confirmDelete.id) setSelectedId(null);
-    onToast('info', `Deleted ${confirmDelete.name}`);
+    const target = confirmDelete;
+    applyUpdateWithFeedback((prev) => prev.filter((c) => c.id !== target.id));
+    if (selectedId === target.id) setSelectedId(null);
+    onToast('info', `Deleted ${target.name}`);
     setConfirmDelete(null);
   };
 
   const mergeParsedContacts = (parsed: ParsedVCardContact[], sourceLabel: string) => {
-    const existingNorms = contacts.map((c) => c.normalizedPhone);
-    const toAdd: ContactItem[] = [];
-    let duplicates = 0;
-    let invalid = 0;
-    const now = Date.now();
-
-    for (const item of parsed) {
-      const norm = normalizePhone(item.phone);
-      if (norm.length < 6) {
-        invalid += 1;
-        continue;
-      }
-      if (existingNorms.some((existing) => isSamePhone(existing, norm))) {
-        duplicates += 1;
-        continue;
-      }
-      existingNorms.push(norm);
-      toAdd.push({
-        id: makeContactId(),
-        name: item.name.trim() || item.phone.trim(),
-        phone: item.phone.trim(),
-        normalizedPhone: norm,
-        email: item.email.trim(),
-        address: item.address.trim(),
-        note: item.note.trim(),
-        isFavorite: false,
-        createdAt: now,
-        updatedAt: now,
-      });
+    const merged = mergeIntoList(contactsRef.current, parsed);
+    contactsRef.current = merged.next;
+    const savedOk = saveContacts(userId, merged.next);
+    onChangeContacts(merged.next);
+    if (!savedOk) {
+      onToast('error', 'Could not save contacts to browser storage (check storage quota/privacy settings).');
     }
-
-    if (toAdd.length > 0) {
-      onChangeContacts([...toAdd, ...contacts]);
-    }
-    const parts = [`${toAdd.length} added`];
-    if (duplicates > 0) parts.push(`${duplicates} duplicates skipped`);
-    if (invalid > 0) parts.push(`${invalid} invalid skipped`);
+    const parts = [`${merged.added} added`];
+    if (merged.duplicates > 0) parts.push(`${merged.duplicates} duplicates skipped`);
+    if (merged.invalid > 0) parts.push(`${merged.invalid} invalid skipped`);
     onToast('success', `${sourceLabel}: ${parts.join(', ')}`);
   };
 
@@ -271,6 +425,7 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
         return;
       }
       mergeParsedContacts(parsed, 'vCard import');
+      setLoadError(null);
     } catch {
       onToast('error', 'Failed to read selected .vcf file.');
     } finally {
@@ -296,9 +451,24 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
     try {
       const vcfText = serializeVCard(contacts);
       const file = new File([vcfText], VCARD_BACKUP_FILENAME, { type: VCARD_MIME });
-      await telegramService.uploadFile(userId, 'Saved Messages', file, undefined, undefined, {
-        caption: `Teledruvw Contacts Backup v${APP_VERSION} (${contacts.length} contacts)`,
-      });
+      const uploaded = await telegramService.uploadFile(
+        userId,
+        'Saved Messages',
+        file,
+        undefined,
+        undefined,
+        {
+          caption: `Teledruvw Contacts Backup v${APP_VERSION} (${contacts.length} contacts)`,
+        },
+      );
+      const meta: ContactsSyncMeta = {
+        syncedAt: Date.now(),
+        fileName: uploaded?.name || VCARD_BACKUP_FILENAME,
+        backupMessageId: uploaded?.messageId ?? 0,
+      };
+      saveContactsSyncMeta(userId, meta);
+      setSyncMeta(meta);
+      setLastAutoAdded(0);
       onToast('success', `Backed up ${contacts.length} contacts to Saved Messages`);
     } catch (err) {
       onToast('error', `Backup failed: ${formatTelegramError(err)}`);
@@ -309,27 +479,13 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
 
   const handleRestoreFromTelegram = async () => {
     setBusyLabel('Restoring from Saved Messages…');
+    setLoadError(null);
     try {
-      const res = await telegramService.getMessages(userId, 'Saved Messages', {
-        limit: 50,
-        category: 'docs',
-        search: 'teledruvw_contacts',
-      });
-      let candidates = res.items.filter((i) => i.name.toLowerCase().endsWith('.vcf'));
-      if (candidates.length === 0) {
-        const fallback = await telegramService.getMessages(userId, 'Saved Messages', {
-          limit: 60,
-          category: 'docs',
-        });
-        candidates = fallback.items.filter(
-          (i) => i.name.toLowerCase().endsWith('.vcf') || i.mimeType.toLowerCase().includes('vcard'),
-        );
-      }
-      if (candidates.length === 0) {
+      const latest = await telegramService.findLatestContactsBackup(userId);
+      if (!latest) {
         onToast('info', 'No contacts backup (.vcf) found in Saved Messages.');
         return;
       }
-      const latest = [...candidates].sort((a, b) => b.date - a.date)[0];
       const { blob, url } = await telegramService.downloadFileBlob(latest);
       try {
         const text = await blob.text();
@@ -339,11 +495,20 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
           return;
         }
         mergeParsedContacts(parsed, 'Telegram restore');
+        const meta: ContactsSyncMeta = {
+          syncedAt: Date.now(),
+          fileName: latest.name,
+          backupMessageId: latest.messageId,
+        };
+        saveContactsSyncMeta(userId, meta);
+        setSyncMeta(meta);
       } finally {
         URL.revokeObjectURL(url);
       }
     } catch (err) {
-      onToast('error', `Restore failed: ${formatTelegramError(err)}`);
+      const msg = formatTelegramError(err);
+      setLoadError(`Restore failed: ${msg}`);
+      onToast('error', `Restore failed: ${msg}`);
     } finally {
       setBusyLabel(null);
     }
@@ -429,7 +594,15 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
         </button>
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: 6 }}>
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          textAlign: 'center',
+          gap: 6,
+        }}
+      >
         <div
           className="avatar"
           style={{
@@ -444,15 +617,25 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
           {getInitials(c.name)}
         </div>
         <h2 style={{ margin: '6px 0 0', fontSize: '1.3rem', fontWeight: 700 }}>{c.name}</h2>
-        <div style={{ color: 'var(--water-primary)', fontWeight: 600, fontSize: '1rem' }}>{c.phone}</div>
+        <div style={{ color: 'var(--water-primary)', fontWeight: 600, fontSize: '1rem' }}>
+          {c.phone}
+        </div>
       </div>
 
       <div className="quick-action-grid">
-        <a href={`tel:${encodeURIComponent(c.phone)}`} className="quick-action-tile" style={{ color: '#1e9e89' }}>
+        <a
+          href={`tel:${encodeURIComponent(c.phone)}`}
+          className="quick-action-tile"
+          style={{ color: '#1e9e89' }}
+        >
           <Phone size={20} />
           <span>Call</span>
         </a>
-        <a href={`sms:${encodeURIComponent(c.phone)}`} className="quick-action-tile" style={{ color: 'var(--water-primary)' }}>
+        <a
+          href={`sms:${encodeURIComponent(c.phone)}`}
+          className="quick-action-tile"
+          style={{ color: 'var(--water-primary)' }}
+        >
           <MessageSquare size={20} />
           <span>SMS</span>
         </a>
@@ -503,7 +686,9 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
               <StickyNote size={17} style={{ color: 'var(--water-primary)', marginTop: 2, flexShrink: 0 }} />
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Note</div>
-                <div style={{ fontSize: '0.9rem', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{c.note}</div>
+                <div style={{ fontSize: '0.9rem', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                  {c.note}
+                </div>
               </div>
             </div>
           )}
@@ -511,7 +696,12 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
       )}
 
       <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
-        <button type="button" className="neu-btn neu-btn-accent" style={{ flex: 1 }} onClick={() => openEditForm(c)}>
+        <button
+          type="button"
+          className="neu-btn neu-btn-accent"
+          style={{ flex: 1 }}
+          onClick={() => openEditForm(c)}
+        >
           <Edit3 size={16} />
           Edit
         </button>
@@ -529,6 +719,9 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
   );
 
   const hasResults = favorites.length > 0 || regular.length > 0;
+  const totalFavorites = useMemo(() => contacts.filter((c) => c.isFavorite).length, [contacts]);
+  const showFullLoading = isLoading && contacts.length === 0;
+  const showFullError = !isLoading && Boolean(loadError) && contacts.length === 0;
 
   return (
     <main className="neu-raised pane" style={{ overflow: 'hidden' }}>
@@ -540,11 +733,32 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
         onChange={(e) => void handleImportVcfChange(e)}
       />
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+        }}
+      >
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>Contacts</h1>
-          <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-            {contacts.length} saved · {contacts.filter((c) => c.isFavorite).length} favorites · Stored locally
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+            <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>
+              Contacts
+            </h1>
+            {syncMeta && (
+              <span
+                className="contacts-sync-badge"
+                title={`Last synced from ${syncMeta.fileName} at ${new Date(syncMeta.syncedAt).toLocaleString()}`}
+              >
+                <CheckCircle2 size={13} />
+                Synced from Telegram{lastAutoAdded > 0 ? ` (+${lastAutoAdded})` : ''}
+              </span>
+            )}
+          </div>
+          <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+            {contacts.length} saved · {totalFavorites} favorites · Stored locally
           </div>
         </div>
 
@@ -552,6 +766,16 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
           <button type="button" className="neu-btn neu-btn-accent" onClick={openAddForm}>
             <UserPlus size={16} />
             Add Contact
+          </button>
+          <button
+            type="button"
+            className="neu-btn"
+            onClick={() => void loadAndSyncContacts(true)}
+            disabled={isLoading || Boolean(busyLabel)}
+            title="Sync with Telegram Saved Messages backup"
+          >
+            <RefreshCw size={15} className={isLoading ? 'spin' : undefined} />
+            Sync
           </button>
           <button
             type="button"
@@ -618,27 +842,76 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
         )}
       </div>
 
-      {busyLabel && (
-        <div className="neu-pressed" style={{ padding: '10px 14px', fontSize: '0.86rem', color: 'var(--water-primary)', fontWeight: 600 }}>
-          {busyLabel}
+      {(busyLabel || (isLoading && contacts.length > 0)) && (
+        <div
+          className="neu-pressed"
+          style={{
+            padding: '10px 14px',
+            fontSize: '0.86rem',
+            color: 'var(--water-primary)',
+            fontWeight: 600,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+          }}
+        >
+          <Loader2 size={16} className="spin" />
+          {busyLabel || 'Checking Telegram Saved Messages backup…'}
+        </div>
+      )}
+
+      {!isLoading && loadError && contacts.length > 0 && (
+        <div className="contacts-error-banner" role="alert">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
+            <AlertTriangle size={17} style={{ color: 'var(--danger)', flexShrink: 0 }} />
+            <span style={{ fontSize: '0.84rem' }}>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            className="neu-btn"
+            style={{ minHeight: 36, padding: '0 12px', fontSize: '0.8rem' }}
+            onClick={() => void loadAndSyncContacts(true)}
+          >
+            <RefreshCw size={14} />
+            Retry
+          </button>
         </div>
       )}
 
       <div className={`contacts-split${selectedContact ? ' has-detail' : ''}`}>
         <div className="pane-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {!hasResults ? (
-            <div
-              className="neu-pressed"
-              style={{
-                padding: '38px 24px',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                textAlign: 'center',
-                gap: 12,
-                marginTop: 12,
-              }}
-            >
+          {showFullLoading ? (
+            <div className="contacts-status-card neu-pressed" aria-busy="true" aria-live="polite">
+              <Loader2 size={32} className="spin" style={{ color: 'var(--water-primary)' }} />
+              <div style={{ fontWeight: 700, fontSize: '1.05rem' }}>Loading contacts…</div>
+              <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', maxWidth: 340 }}>
+                Reading local storage and checking your Telegram Saved Messages backup.
+              </div>
+            </div>
+          ) : showFullError ? (
+            <div className="contacts-status-card neu-pressed" role="alert">
+              <AlertTriangle size={32} style={{ color: 'var(--danger)' }} />
+              <div style={{ fontWeight: 700, fontSize: '1.05rem' }}>Unable to load contacts</div>
+              <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', maxWidth: 380 }}>
+                {loadError}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center', marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="neu-btn neu-btn-accent"
+                  onClick={() => void loadAndSyncContacts(true)}
+                >
+                  <RefreshCw size={16} />
+                  Retry
+                </button>
+                <button type="button" className="neu-btn" onClick={openAddForm}>
+                  <UserPlus size={16} />
+                  Add Contact
+                </button>
+              </div>
+            </div>
+          ) : !hasResults ? (
+            <div className="contacts-status-card neu-pressed">
               <div
                 style={{
                   width: 60,
@@ -662,7 +935,15 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
                   : 'Save contacts offline in your browser, import/export .vcf files, or back up straight to Telegram Saved Messages.'}
               </div>
               {!search.trim() && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center', marginTop: 4 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: 10,
+                    justifyContent: 'center',
+                    marginTop: 4,
+                  }}
+                >
                   <button type="button" className="neu-btn neu-btn-accent" onClick={openAddForm}>
                     <UserPlus size={16} />
                     Add your first contact
@@ -671,7 +952,11 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
                     <Upload size={16} />
                     Import .vcf
                   </button>
-                  <button type="button" className="neu-btn" onClick={() => void handleRestoreFromTelegram()}>
+                  <button
+                    type="button"
+                    className="neu-btn"
+                    onClick={() => void handleRestoreFromTelegram()}
+                  >
                     <CloudDownload size={16} />
                     Restore Backup
                   </button>
@@ -690,7 +975,14 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
                 </div>
               )}
               {regular.length > 0 && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: favorites.length > 0 ? 6 : 0 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    marginTop: favorites.length > 0 ? 6 : 0,
+                  }}
+                >
                   <div className="contacts-section-label">
                     <span className="dot" style={{ background: 'var(--water-primary)' }} />
                     All Contacts ({regular.length})
@@ -712,11 +1004,23 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
       {formOpen && (
         <div className="modal-backdrop" onClick={() => setFormOpen(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 16,
+              }}
+            >
               <h2 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 700 }}>
                 {form.id ? 'Edit Contact' : 'Add Contact'}
               </h2>
-              <button type="button" className="neu-icon-btn" onClick={() => setFormOpen(false)} aria-label="Close">
+              <button
+                type="button"
+                className="neu-icon-btn"
+                onClick={() => setFormOpen(false)}
+                aria-label="Close"
+              >
                 <X size={18} />
               </button>
             </div>
@@ -736,7 +1040,11 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
                     }}
                   />
                 </div>
-                {nameError && <div style={{ color: 'var(--danger)', fontSize: '0.78rem', marginTop: 4 }}>{nameError}</div>}
+                {nameError && (
+                  <div style={{ color: 'var(--danger)', fontSize: '0.78rem', marginTop: 4 }}>
+                    {nameError}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -754,7 +1062,11 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
                     }}
                   />
                 </div>
-                {phoneError && <div style={{ color: 'var(--danger)', fontSize: '0.78rem', marginTop: 4 }}>{phoneError}</div>}
+                {phoneError && (
+                  <div style={{ color: 'var(--danger)', fontSize: '0.78rem', marginTop: 4 }}>
+                    {phoneError}
+                  </div>
+                )}
               </div>
 
               <div className="neu-input-wrap">
@@ -802,11 +1114,17 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
                     border: '1px solid rgba(217, 130, 43, 0.45)',
                   }}
                 >
-                  <AlertTriangle size={18} style={{ color: 'var(--warning)', flexShrink: 0, marginTop: 2 }} />
+                  <AlertTriangle
+                    size={18}
+                    style={{ color: 'var(--warning)', flexShrink: 0, marginTop: 2 }}
+                  />
                   <div style={{ fontSize: '0.84rem' }}>
-                    <div style={{ fontWeight: 700, color: 'var(--warning)' }}>Duplicate phone number</div>
+                    <div style={{ fontWeight: 700, color: 'var(--warning)' }}>
+                      Duplicate phone number
+                    </div>
                     <div>
-                      <strong>{duplicateMatch.name}</strong> ({duplicateMatch.phone}) already uses this number.
+                      <strong>{duplicateMatch.name}</strong> ({duplicateMatch.phone}) already uses
+                      this number.
                     </div>
                   </div>
                 </div>
@@ -826,7 +1144,12 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
                     color={form.isFavorite ? '#f59e0b' : 'currentColor'}
                   />
                 </button>
-                <button type="button" className="neu-btn" style={{ flex: 1 }} onClick={() => setFormOpen(false)}>
+                <button
+                  type="button"
+                  className="neu-btn"
+                  style={{ flex: 1 }}
+                  onClick={() => setFormOpen(false)}
+                >
                   Cancel
                 </button>
                 <button
@@ -846,12 +1169,19 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
       {confirmDelete && (
         <div className="modal-backdrop" onClick={() => setConfirmDelete(null)}>
           <div className="modal-card" style={{ maxWidth: 380 }} onClick={(e) => e.stopPropagation()}>
-            <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem', fontWeight: 700 }}>Delete contact?</h2>
+            <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem', fontWeight: 700 }}>
+              Delete contact?
+            </h2>
             <p style={{ margin: '0 0 18px', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
               Remove <strong>{confirmDelete.name}</strong> from your saved contacts?
             </p>
             <div style={{ display: 'flex', gap: 10 }}>
-              <button type="button" className="neu-btn" style={{ flex: 1 }} onClick={() => setConfirmDelete(null)}>
+              <button
+                type="button"
+                className="neu-btn"
+                style={{ flex: 1 }}
+                onClick={() => setConfirmDelete(null)}
+              >
                 Cancel
               </button>
               <button

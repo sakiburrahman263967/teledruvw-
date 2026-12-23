@@ -4,6 +4,7 @@ import android.net.Uri
 import com.example.domain.model.Contact
 import com.example.domain.model.ContactBackupResult
 import com.example.domain.model.ContactImportResult
+import com.example.domain.model.ContactRestoreResult
 import kotlinx.coroutines.flow.Flow
 
 interface ContactRepository {
@@ -21,4 +22,5 @@ interface ContactRepository {
     suspend fun exportVcfToCache(accountId: Long): Result<String>
     suspend fun backupToSavedMessages(accountId: Long): Result<ContactBackupResult>
     suspend fun restoreFromSavedMessages(accountId: Long): Result<ContactImportResult>
+    suspend fun syncFromSavedMessages(accountId: Long): Result<ContactRestoreResult>
 }

@@ -9,6 +9,7 @@ export interface ParsedVCardContact {
   email: string;
   address: string;
   note: string;
+  isFavorite?: boolean;
 }
 
 export function normalizePhone(raw: string): string {
@@ -116,6 +117,7 @@ export function parseVCard(content: string): ParsedVCardContact[] {
   let email = '';
   let address = '';
   let note = '';
+  let isFavorite = false;
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
@@ -127,6 +129,7 @@ export function parseVCard(content: string): ParsedVCardContact[] {
       email = '';
       address = '';
       note = '';
+      isFavorite = false;
       continue;
     }
     if (/^END:VCARD$/i.test(line)) {
@@ -139,6 +142,7 @@ export function parseVCard(content: string): ParsedVCardContact[] {
             email: email.trim(),
             address: address.trim(),
             note: note.trim(),
+            isFavorite,
           });
         }
       }
@@ -171,6 +175,13 @@ export function parseVCard(content: string): ParsedVCardContact[] {
         .join(', ');
     } else if (prop === 'NOTE' && !note) {
       note = unescapeVCard(valPart);
+    } else if (prop === 'CATEGORIES') {
+      const cats = valPart
+        .split(',')
+        .map((c) => unescapeVCard(c).trim().toLowerCase());
+      if (cats.includes('favorites') || cats.includes('favorite') || cats.includes('starred')) {
+        isFavorite = true;
+      }
     }
   }
   return results;

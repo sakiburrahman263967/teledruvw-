@@ -96,6 +96,7 @@ object VCardHelper {
         var email = ""
         var address = ""
         var note = ""
+        var isFavorite = false
 
         for (rawLine in unfolded) {
             val line = rawLine.trim()
@@ -107,6 +108,7 @@ object VCardHelper {
                 email = ""
                 address = ""
                 note = ""
+                isFavorite = false
                 continue
             }
             if (line.equals("END:VCARD", ignoreCase = true)) {
@@ -119,7 +121,8 @@ object VCardHelper {
                                 phone = phone.trim(),
                                 email = email.trim(),
                                 address = address.trim(),
-                                note = note.trim()
+                                note = note.trim(),
+                                isFavorite = isFavorite
                             )
                         )
                     }
@@ -153,6 +156,12 @@ object VCardHelper {
                     address = parts.joinToString(", ")
                 }
                 "NOTE" -> if (note.isBlank()) note = unescapeValue(valuePart)
+                "CATEGORIES" -> {
+                    val cats = valuePart.split(',').map { unescapeValue(it).trim().lowercase() }
+                    if (cats.any { it == "favorites" || it == "favorite" || it == "starred" }) {
+                        isFavorite = true
+                    }
+                }
             }
         }
         return results
