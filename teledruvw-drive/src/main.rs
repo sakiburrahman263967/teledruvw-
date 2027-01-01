@@ -160,7 +160,12 @@ fn main() -> Result<()> {
             if watch {
                 println!("Watching {} via inotify (Ctrl+C to stop)...", folder.display());
                 let (tx, rx) = mpsc::channel();
-                let mut watcher = RecommendedWatcher::new(tx, NotifyConfig::default())?;
+                let mut watcher = RecommendedWatcher::new(
+                    move |res| {
+                        let _ = tx.send(res);
+                    },
+                    NotifyConfig::default(),
+                )?;
                 watcher.watch(&folder, RecursiveMode::Recursive)?;
                 loop {
                     // Block on OS filesystem event (zero busy polling)

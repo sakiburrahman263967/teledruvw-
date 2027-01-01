@@ -30,7 +30,7 @@ fn collect_files(root: &Path, current: &Path, skip_hidden: bool, out: &mut Vec<(
         let path = entry.path();
         let meta = entry.metadata()?;
         if meta.is_dir() {
-            collect_files(&root, &path, skip_hidden, out)?;
+            collect_files(root, &path, skip_hidden, out)?;
         } else if meta.is_file() {
             let rel = path
                 .strip_prefix(root)
@@ -124,22 +124,24 @@ fn backup_single_file(
     logical_remote: &str,
 ) -> Result<bool> {
     let (local_hash, local_size) = sha256_file(abs_path)?;
-    if let Some(latest) = store.latest_version(logical_remote)? {
+    let latest_opt = store.latest_version(logical_remote)?;
+    if let Some(latest) = &latest_opt {
         if latest.sha256 == local_hash && latest.size == local_size {
             return Ok(false); // Unchanged — skip upload
         }
     }
 
-    let version_stamp = Utc::now().format("%Y%m%d-%H%M%S-%3f").to_string();
+    let next_ver = latest_opt.map(|v| v.version_num + 1).unwrap_or(1);
+    let version_stamp = format!("v{}_{}", next_ver, Utc::now().format("%Y%m%d-%H%M%S-%9f"));
     let needs_chunking = local_size > cfg.chunk_size_bytes;
 
     if needs_chunking {
         let staging_dir = cfg
             .cache_dir
             .join("chunk_staging")
-            .join(format!("v_{}", version_stamp));
+            .join(&version_stamp);
         let manifest = split_file_into_chunks(abs_path, &staging_dir, cfg.chunk_size_bytes)?;
-        let remote_chunk_prefix = format!(".versions/{}/v_{}", logical_remote, version_stamp);
+        let remote_chunk_prefix = format!(".versions/{}/{}", logical_remote, version_stamp);
 
         for chunk in &manifest.chunks {
             let chunk_local = staging_dir.join(&chunk.file_name);
@@ -159,7 +161,7 @@ fn backup_single_file(
         )?;
         let _ = fs::remove_dir_all(&staging_dir);
     } else {
-        let storage_key = format!(".versions/{}/v_{}", logical_remote, version_stamp);
+        let storage_key = format!(".versions/{}/{}", logical_remote, version_stamp);
         upload_with_retry(backend, abs_path, &storage_key, &local_hash, 3)?;
         let _ = store.record_version(
             logical_remote,
@@ -244,6 +246,7 @@ pub fn restore_file_version(
             .cache_dir
             .join("restore_tmp")
             .join(format!("v_{}", target.version_num));
+        let _ = fs::remove_dir_all(&dl_dir);
         fs::create_dir_all(&dl_dir)?;
         for chunk in &manifest.chunks {
             let remote_key = format!("{}/{}", target.storage_ref, chunk.file_name);

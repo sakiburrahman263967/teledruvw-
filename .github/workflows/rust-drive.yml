@@ -44,7 +44,9 @@ jobs:
           key: rust-drive-${{ hashFiles('teledruvw-drive/Cargo.toml') }}
 
       - name: Run unit tests (SHA-256, chunking, LRU cache, conflicts, versioning, incremental backup)
-        run: cargo test --locked -- --nocapture || cargo test -- --nocapture
+        env:
+          RUST_BACKTRACE: "1"
+        run: cargo test -- --nocapture
 
       - name: Build optimized release binary
         run: cargo build --release
