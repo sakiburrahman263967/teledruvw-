@@ -1,0 +1,75 @@
+name: Rust Drive Build & Test
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'teledruvw-drive/**'
+      - '.github/workflows/rust-drive.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'teledruvw-drive/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux-x86_64:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: teledruvw-drive
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install FUSE3 dev headers
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y libfuse3-dev pkg-config fuse3
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            teledruvw-drive/target
+          key: rust-drive-${{ hashFiles('teledruvw-drive/Cargo.toml') }}
+
+      - name: Run unit tests (SHA-256, chunking, LRU cache, conflicts, versioning, incremental backup)
+        run: cargo test --locked -- --nocapture || cargo test -- --nocapture
+
+      - name: Build optimized release binary
+        run: cargo build --release
+
+      - name: Package binary & verify CLI boot
+        run: |
+          ./target/release/teledruvw-drive --help
+          ls -lh ./target/release/teledruvw-drive
+          cp ./scripts/install-zorin.sh ./scripts/unmount-zorin.sh ./target/release/
+          chmod +x ./target/release/install-zorin.sh ./target/release/unmount-zorin.sh
+          tar -czf teledruvw-drive-linux-x86_64.tar.gz -C target/release teledruvw-drive install-zorin.sh unmount-zorin.sh
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: teledruvw-drive-linux-x86_64
+          path: teledruvw-drive/teledruvw-drive-linux-x86_64.tar.gz
+
+      - name: Attach binary to latest GitHub Release (on main push)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+        with:
+          tag_name: "drive-v0.1.0"
+          name: "Teledruvw Drive (Rust Linux x86_64) v0.1.0"
+          files: |
+            teledruvw-drive/teledruvw-drive-linux-x86_64.tar.gz

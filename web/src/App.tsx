@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Droplets, Loader2 } from 'lucide-react';
 import { AudioPlayerBar } from './components/AudioPlayerBar';
+import { ContactChatPanel } from './components/ContactChatPanel';
 import { ContactsView } from './components/ContactsView';
 import { CreateFolderModal } from './components/CreateFolderModal';
 import { CreditsModal } from './components/CreditsModal';
 import { DialogList } from './components/DialogList';
+import { DriveBackupView } from './components/DriveBackupView';
 import { FileBrowser } from './components/FileBrowser';
 import {
   DuplicatePromptModal,
@@ -63,6 +65,7 @@ const ROUTE_TO_SECTION: Record<string, NavSection> = {
   '/saved': 'saved',
   '/favorites': 'favorites',
   '/contacts': 'contacts',
+  '/drive': 'drive',
   '/search': 'search',
 };
 
@@ -72,6 +75,7 @@ const SECTION_TO_ROUTE: Record<NavSection, string> = {
   saved: '/saved',
   favorites: '/favorites',
   contacts: '/contacts',
+  drive: '/drive',
   search: '/search',
 };
 
@@ -129,6 +133,7 @@ export const App: React.FC = () => {
     playlist: [],
     index: -1,
   });
+  const [dockedChat, setDockedChat] = useState<{ contact: ContactItem; minimized: boolean } | null>(null);
 
   const fetchSeqRef = useRef(0);
 
@@ -279,6 +284,7 @@ export const App: React.FC = () => {
     setLightbox(null);
     setVideoItem(null);
     setAudioState({ current: null, playlist: [], index: -1 });
+    setDockedChat(null);
     window.history.replaceState(null, '', '/login');
     pushToast('info', 'Signed out. Session cleared from this browser.');
   }, [pushToast, transfers]);
@@ -758,8 +764,11 @@ export const App: React.FC = () => {
               userId={user.id}
               contacts={contacts}
               onChangeContacts={handleContactsChange}
+              onFloatChat={(contact) => setDockedChat({ contact, minimized: false })}
               onToast={pushToast}
             />
+          ) : section === 'drive' ? (
+            <DriveBackupView userId={user.id} onToast={pushToast} />
           ) : section === 'search' ? (
             <FileBrowser
               mode="search"
@@ -888,6 +897,25 @@ export const App: React.FC = () => {
         onClose={() => setAudioState({ current: null, playlist: [], index: -1 })}
         onError={handleAudioError}
       />
+
+      {user && dockedChat && (
+        <div className={`floating-chat-dock${hasAudio ? ' above-audio' : ''}${dockedChat.minimized ? ' minimized' : ''}`}>
+          <ContactChatPanel
+            key={dockedChat.contact.id}
+            contact={dockedChat.contact}
+            variant="docked"
+            minimized={dockedChat.minimized}
+            onToggleMinimize={() =>
+              setDockedChat((prev) => (prev ? { ...prev, minimized: !prev.minimized } : null))
+            }
+            onExpandFromDock={() => {
+              navigateSection('contacts');
+            }}
+            onClose={() => setDockedChat(null)}
+            onToast={pushToast}
+          />
+        </div>
+      )}
 
       {lightbox && (
         <ImageLightbox

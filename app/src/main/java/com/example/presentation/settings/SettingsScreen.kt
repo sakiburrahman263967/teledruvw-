@@ -655,6 +655,13 @@ fun SettingsScreen(
                         )
                     }
 
+                    // 4.5. DRIVE & BACKUP (Linux FUSE helper + Backup preferences)
+                    DriveBackupSection(
+                        onShowMessage = { msg ->
+                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                        }
+                    )
+
                     // 5. ABOUT
                     SettingsSectionHeader(
                         icon = Icons.Filled.Info,

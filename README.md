@@ -27,7 +27,7 @@ Get the latest APK from the **[Releases page](https://github.com/sakiburrahman26
 
 > 🌐 **No install?** Use Teledruvw right in your browser: **[teledruvw-web.vercel.app](https://teledruvw-web.vercel.app)**
 
-**Latest release — v1.0.29:** polishes the in-app **Telegram Contact Chat** on both **Web and Android** with a solid Neumorphic modal, recessed water-tinted message canvas, date separator pills, clean icon-based attachment cards (with real filenames, sizes, and durations), and sent checkmarks — plus real **voice message recording & sending** directly inside the chat.
+**Latest release — v1.0.30:** adds an inline **`Details | Chat`** side tab right inside **Contacts** plus a persistent **floating mini-chat dock** on Web so you can keep chatting while browsing folders, groups, or search. Also adds real **Video Call, Voice Call, Screen Share** (live WebRTC rooms via `meet.jit.si` with instant invite messages, browser screenshot capture & screen clip recording, camera photo capture, and file attachments) on Web and Android.
 
 ---
 
@@ -282,6 +282,29 @@ In your own Telegram account, inside the group, channel or Saved Messages you ch
 - [x] 👥 Direct sync from Telegram account contacts API on Web & Android (v1.0.19)
 - [ ] 🔎 Global search across all folders (Android)
 - [ ] 📤 Share links and multi-file share sheet
+
+---
+
+## 💽 Linux SSD Drive & Backup (Rust — `teledruvw-drive/`)
+
+Use Teledruvw like a local SSD drive on **Zorin OS / Ubuntu 24.04 (4 GB RAM)** while keeping incremental backups safely stored.
+
+- **Lightweight Rust FUSE 3 daemon** (`teledruvw-drive/`): streaming I/O, bounded 64 KiB SHA-256 buffers, WAL SQLite cache/queue metadata, LRU disk cache (**default 2 GB**), offline queue, conflict preservation (`<stem>.conflict-YYYYMMDD-HHMMSS.<ext>`), **at least 5 versions** retained per file, chunking + resume, loopback-only status API (`127.0.0.1:47891/status`).
+- **Auto-start on login:** **OFF** by default (enable only via `--autostart`).
+- **Zero hardcoded secrets:** set `TELEDRUVW_API_ID` and `TELEDRUVW_API_HASH` in your shell environment.
+- **Current backend note:** the Rust daemon ships with a verified `LocalMirrorBackend` for local/CI testing and an explicit non-mocking `TelegramBackendStub` for native Rust MTProto transport. Live Telegram Saved Messages incremental backup, chunking, SHA-256 verification, and last-5 version restore run right now in the **Web `Drive & Backup`** tab.
+
+Install & start on Zorin OS / Ubuntu 24.04:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sakiburrahman263967/teledruvw-/main/teledruvw-drive/scripts/install-zorin.sh | bash
+```
+
+Unmount & stop cleanly:
+
+```bash
+teledruvw-drive unmount && pkill -f "teledruvw-drive mount" || true
+```
 
 ---
 

@@ -53,12 +53,16 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.ScreenShare
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -123,6 +127,7 @@ fun ContactChatDialog(
     var activeAudioFile by remember { mutableStateOf<File?>(null) }
     var isRecording by remember { mutableStateOf(false) }
     var recordSeconds by remember { mutableIntStateOf(0) }
+    var showCallSheet by remember { mutableStateOf(false) }
 
     fun releaseRecorder(deleteFile: Boolean) {
         val currentRecorder = recorder
@@ -298,6 +303,13 @@ fun ContactChatDialog(
                         contentDescription = "Refresh chat",
                         onClick = onRefresh,
                         modifier = Modifier.testTag("contact_chat_refresh")
+                    )
+                    NeumorphicIconButton(
+                        icon = Icons.Filled.Videocam,
+                        contentDescription = "Video call or screen share",
+                        tint = neu.waterPrimary,
+                        onClick = { showCallSheet = true },
+                        modifier = Modifier.testTag("contact_chat_video_call")
                     )
                     NeumorphicIconButton(
                         icon = Icons.Filled.Call,
@@ -565,6 +577,93 @@ fun ContactChatDialog(
                 }
             }
         }
+    }
+
+    if (showCallSheet) {
+        val roomSlug = remember(chatState.contact.name) {
+            chatState.contact.name.lowercase(Locale.US)
+                .replace(Regex("[^a-z0-9]+"), "")
+                .take(14)
+                .ifBlank { "call" }
+        }
+        val roomUrl = remember(showCallSheet) {
+            "https://meet.jit.si/Teledruvw-$roomSlug-${(System.currentTimeMillis() % 100000).toString(36)}"
+        }
+        AlertDialog(
+            onDismissRequest = { showCallSheet = false },
+            containerColor = neu.base,
+            title = {
+                Text(
+                    text = "Video Call & Screen Share",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Start a live 2-way WebRTC video/screen-share room (meet.jit.si) and send the invite to ${chatState.contact.name}, or open the native Telegram app.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    NeumorphicButton(
+                        onClick = {
+                            if (chatState.chatId != null) {
+                                onSendMessage("Video call & screen share invite:\n$roomUrl") {}
+                            }
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(roomUrl)))
+                            }.onFailure { onActionError("Could not open browser for video call") }
+                            showCallSheet = false
+                        },
+                        accent = true,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.Videocam, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Start Video Call & Invite", color = Color.White)
+                    }
+                    NeumorphicButton(
+                        onClick = {
+                            if (chatState.chatId != null) {
+                                onSendMessage("Screen share room invite:\n$roomUrl") {}
+                            }
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(roomUrl)))
+                            }.onFailure { onActionError("Could not open browser for screen share") }
+                            showCallSheet = false
+                        },
+                        accent = false,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.ScreenShare, contentDescription = null, tint = neu.waterPrimary, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Live Screen Share Room")
+                    }
+                    NeumorphicButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(VCardHelper.buildTelegramUrl(chatState.contact.phone)))
+                                )
+                            }.onFailure { onActionError("Telegram app is not installed") }
+                            showCallSheet = false
+                        },
+                        accent = false,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.OpenInNew, contentDescription = null, tint = Color(0xFF26A5E4), modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Open in Telegram App")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCallSheet = false }) {
+                    Text("Close")
+                }
+            }
+        )
     }
 }
 

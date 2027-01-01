@@ -4,6 +4,7 @@ import {
   BookUser,
   Droplets,
   FolderHeart,
+  HardDrive,
   Info,
   LogOut,
   Moon,
@@ -43,6 +44,7 @@ const NAV_ITEMS: Array<{
   { id: 'saved', label: 'Saved Messages', shortLabel: 'Saved', icon: Bookmark },
   { id: 'favorites', label: 'Favorites', shortLabel: 'Starred', icon: Star },
   { id: 'contacts', label: 'Contacts', shortLabel: 'Contacts', icon: BookUser },
+  { id: 'drive', label: 'Drive & Backup', shortLabel: 'Drive', icon: HardDrive },
   { id: 'search', label: 'Search', shortLabel: 'Search', icon: Search },
 ];
 

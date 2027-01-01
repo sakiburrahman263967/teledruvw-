@@ -424,7 +424,7 @@ class TelegramService {
       baseLogger: new Logger(LogLevel.ERROR),
       deviceModel: 'Teledruvw Web',
       systemVersion: 'Browser',
-      appVersion: '1.0.29',
+      appVersion: '1.0.30',
     });
   }
 

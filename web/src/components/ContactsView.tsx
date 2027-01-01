@@ -11,6 +11,7 @@ import {
   MapPin,
   MessageSquare,
   Phone,
+  PictureInPicture2,
   RefreshCw,
   Search,
   Send,
@@ -18,13 +19,14 @@ import {
   StickyNote,
   Trash2,
   Upload,
+  User,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import type { ContactItem, ToastKind } from '../types';
 import { APP_VERSION } from '../constants';
-import { ContactChatModal } from './ContactChatModal';
+import { ContactChatPanel } from './ContactChatPanel';
 import { telegramService } from '../services/telegramService';
 import { formatTelegramError, getInitials } from '../utils/format';
 import {
@@ -52,6 +54,7 @@ interface ContactsViewProps {
   userId: string;
   contacts: ContactItem[];
   onChangeContacts: (updater: ContactItem[] | ((prev: ContactItem[]) => ContactItem[])) => void;
+  onFloatChat?: (contact: ContactItem) => void;
   onToast: (kind: ToastKind, text: string) => void;
 }
 
@@ -126,10 +129,12 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
   userId,
   contacts,
   onChangeContacts,
+  onFloatChat,
   onToast,
 }) => {
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState<'details' | 'chat'>('details');
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<ContactFormValues>(EMPTY_FORM);
   const [nameError, setNameError] = useState<string | null>(null);
@@ -143,7 +148,6 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
   const [syncMeta, setSyncMeta] = useState<ContactsSyncMeta | null>(() => loadContactsSyncMeta(userId));
   const [lastAutoAdded, setLastAutoAdded] = useState(0);
   const [hiddenPhoneCount, setHiddenPhoneCount] = useState(0);
-  const [chatContact, setChatContact] = useState<ContactItem | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const contactsRef = useRef<ContactItem[]>(contacts);
@@ -620,7 +624,7 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
   };
 
   const renderDetailContent = (c: ContactItem) => (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div className="contact-detail-scroll">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <button
           type="button"
@@ -634,14 +638,21 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
             color={c.isFavorite ? '#f59e0b' : 'currentColor'}
           />
         </button>
-        <button
-          type="button"
-          className="neu-icon-btn"
-          onClick={() => setSelectedId(null)}
-          aria-label="Close contact details"
-        >
-          <X size={18} />
-        </button>
+        {onFloatChat && (
+          <button
+            type="button"
+            className="neu-btn"
+            style={{ minHeight: 36, padding: '0 12px', fontSize: '0.78rem' }}
+            onClick={() => {
+              onFloatChat(c);
+              onToast('info', `Pinned chat with ${c.name} — keep chatting across tabs!`);
+            }}
+            title="Pin floating chat so you can browse other tabs"
+          >
+            <PictureInPicture2 size={14} />
+            Float Chat
+          </button>
+        )}
       </div>
 
       <div
@@ -656,9 +667,9 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
         <div
           className="avatar"
           style={{
-            width: 82,
-            height: 82,
-            fontSize: '1.65rem',
+            width: 78,
+            height: 78,
+            fontSize: '1.58rem',
             background: c.isFavorite
               ? 'linear-gradient(135deg, #f59e0b, var(--water-primary))'
               : undefined,
@@ -666,8 +677,8 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
         >
           {getInitials(c.name)}
         </div>
-        <h2 style={{ margin: '6px 0 0', fontSize: '1.3rem', fontWeight: 700 }}>{c.name}</h2>
-        <div style={{ color: 'var(--water-primary)', fontWeight: 600, fontSize: '1rem' }}>
+        <h2 style={{ margin: '6px 0 0', fontSize: '1.24rem', fontWeight: 700 }}>{c.name}</h2>
+        <div style={{ color: 'var(--water-primary)', fontWeight: 600, fontSize: '0.96rem' }}>
           {c.phone}
         </div>
       </div>
@@ -675,11 +686,11 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
       <button
         type="button"
         className="neu-btn neu-btn-accent"
-        style={{ width: '100%', minHeight: 48, fontSize: '0.96rem' }}
-        onClick={() => setChatContact(c)}
+        style={{ width: '100%', minHeight: 46, fontSize: '0.94rem' }}
+        onClick={() => setDetailTab('chat')}
       >
         <MessageSquare size={18} />
-        Chat on Telegram
+        Open Chat &amp; Call
       </button>
 
       <div className="quick-action-grid">
@@ -1061,8 +1072,63 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
         </div>
 
         {selectedContact && (
-          <aside className="neu-raised-sm contact-detail-pane">
-            {renderDetailContent(selectedContact)}
+          <aside className={`neu-raised-sm contact-detail-pane${detailTab === 'chat' ? ' is-chat' : ''}`}>
+            <div className="contact-detail-topbar">
+              <div className="chat-seg-tabs" role="tablist" aria-label="Contact view mode" style={{ flex: 1 }}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={detailTab === 'details'}
+                  className={`chat-seg-tab${detailTab === 'details' ? ' active' : ''}`}
+                  onClick={() => setDetailTab('details')}
+                >
+                  <User size={14} />
+                  Details
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={detailTab === 'chat'}
+                  className={`chat-seg-tab${detailTab === 'chat' ? ' active' : ''}`}
+                  onClick={() => setDetailTab('chat')}
+                >
+                  <MessageSquare size={14} />
+                  Chat
+                </button>
+              </div>
+              <button
+                type="button"
+                className="neu-icon-btn"
+                style={{ width: 36, height: 36, minWidth: 36, minHeight: 36, flexShrink: 0 }}
+                onClick={() => setSelectedId(null)}
+                aria-label="Close contact panel"
+                title="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {detailTab === 'details' ? (
+              renderDetailContent(selectedContact)
+            ) : (
+              <div className="contact-detail-chat-body">
+                <ContactChatPanel
+                  key={selectedContact.id}
+                  contact={selectedContact}
+                  variant="inline"
+                  onFloatToDock={
+                    onFloatChat
+                      ? () => {
+                          onFloatChat(selectedContact);
+                          setDetailTab('details');
+                          onToast('info', `Chat with ${selectedContact.name} pinned — browse freely!`);
+                        }
+                      : undefined
+                  }
+                  onToast={onToast}
+                />
+              </div>
+            )}
           </aside>
         )}
       </div>
@@ -1262,13 +1328,6 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
             </div>
           </div>
         </div>
-      )}
-      {chatContact && (
-        <ContactChatModal
-          contact={chatContact}
-          onClose={() => setChatContact(null)}
-          onToast={onToast}
-        />
       )}
     </main>
   );

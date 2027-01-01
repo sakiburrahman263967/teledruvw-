@@ -1,6 +1,6 @@
 export type ThemeMode = 'light' | 'dark';
 
-export type NavSection = 'my-folders' | 'all-groups' | 'saved' | 'favorites' | 'contacts' | 'search';
+export type NavSection = 'my-folders' | 'all-groups' | 'saved' | 'favorites' | 'contacts' | 'drive' | 'search';
 
 export type FileCategory = 'all' | 'images' | 'videos' | 'audio' | 'docs' | 'other';
 
