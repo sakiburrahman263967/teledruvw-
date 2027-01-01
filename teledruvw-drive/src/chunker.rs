@@ -71,7 +71,7 @@ pub fn split_file_into_chunks(
                             offset,
                             size: target_len,
                             sha256: existing_hash,
-                            file_name: chunk_name,
+                            file_name: chunk_name.clone(),
                         });
                         reuse_existing = true;
                     }
